@@ -48,7 +48,7 @@ Computes a spectrogram time-frequency distribution of signal `s` sampled as samp
 
 # Examples:
 ```julia-repl
-julia> x = real.(chirp(1kHz, 10kHz, 1𝓈, 44.1kHz));
+julia> x = chirp(Float64, 1kHz, 10kHz, 1𝓈, 44.1kHz);
 julia> y = tfd(x, Spectrogram());
 julia> plot(y)
 julia> y = tfd(x, Spectrogram(nfft=512, noverlap=256, window=hamming));
@@ -69,7 +69,7 @@ Computes a Wigner-Ville time-frequency distribution of signal `s` sampled as sam
 
 # Examples:
 ```julia-repl
-julia> x = real.(chirp(1kHz, 10kHz, 0.01𝓈, 44.1kHz));
+julia> x = chirp(Float64, 1kHz, 10kHz, 0.01𝓈, 44.1kHz);
 julia> y = tfd(x, Wigner());
 julia> plot(y; clim=(0,20))
 julia> y = tfd(x, Wigner(nfft=512, smooth=10, method=:CM1980, window=hamming));
