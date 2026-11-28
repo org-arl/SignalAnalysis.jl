@@ -3,7 +3,7 @@
 function _precompile(x)
   length(x), size(x), nframes(x), framerate(x), nchannels(x), isanalytic(x)
   domain(x), time([1,2,3], x), time(1:3, x), samples(x), analytic(x)
-  toframe(0.2𝓈, x), toframe([0.2𝓈, 201ms], x), toframe((0.2𝓈, 201ms), x), toframe(0.2:0.201s, x)
+  toframe(0.2𝓈, x), toframe([0.2𝓈, 201ms], x), toframe((0.2𝓈, 201ms), x), toframe(0.2:0.201𝓈, x)
   padded(x, (10, 5); delay=1), samerateas(x)
   collect(partition(x, 5))
   ifrequency(x), energy(x), meantime(x), rmsduration(x), meanfrequency(x), rmsbandwidth(x)

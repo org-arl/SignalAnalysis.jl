@@ -2,8 +2,8 @@ using Test, Statistics, LinearAlgebra, Random, DSP, DSP.Util, FFTW
 using Plots
 using WAV
 using SignalAnalysis
-using SignalAnalysis.Units
 using StableRNGs
+using Aqua
 
 # used by core tests for repeatable results
 rng = StableRNG(0)
@@ -27,6 +27,10 @@ end
   test_dsp()
 end
 
+@testset "peaks" begin
+  test_peaks()
+end
+
 @testset "rand" begin
   test_rand()
 end
@@ -37,6 +41,24 @@ end
 
 @testset "tfa" begin
   test_tfa()
+end
+
+@testset "precision" begin
+  test_precision()
+end
+
+@testset "inference" begin
+  test_inference()
+end
+
+@testset "aqua" begin
+  # SignalBase's API is extended to plain arrays on purpose, so that they can be
+  #  used as signals with a default sampling rate
+  Aqua.test_all(SignalAnalysis; piracies=(treat_as_own=[framerate, nframes, nchannels, sampletype],))
+  if isdefined(Docs, :undocumented_names)
+    undocumented = setdiff(Docs.undocumented_names(SignalAnalysis), [nameof(SignalAnalysis)])
+    @test isempty(filter(n -> Base.binding_module(SignalAnalysis, n) === SignalAnalysis, undocumented))
+  end
 end
 
 # WAV extension tests

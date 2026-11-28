@@ -3,7 +3,7 @@ module WAVExt
 using SignalAnalysis
 using WAV: wavread
 
-function loadsignal(filename::AbstractString; start=1, nsamples=missing)
+function _loadsignal(filename::AbstractString; start=1, nsamples=missing)
   if start == 1 && nsamples === missing
     data, fs = wavread(filename)
   elseif start == 1

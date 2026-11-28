@@ -4,22 +4,22 @@ export energy, meantime, rmsduration, meanfrequency, rmsbandwidth, ifrequency
 $(SIGNATURES)
 Computes total signal energy.
 """
-energy(s::AbstractVector; fs=framerate(s)) = sum(abs2, s)/inHz(fs)
-energy(s::AbstractMatrix; fs=framerate(s)) = vec(samples(sum(abs2, s; dims=1)))./inHz(fs)
+energy(s::AbstractVector; fs=framerate(s)) = sum(abs2, s) / _realtype(s)(inHz(fs))
+energy(s::AbstractMatrix; fs=framerate(s)) = vec(samples(sum(abs2, s; dims=1))) ./ _realtype(s)(inHz(fs))
 
 """
 $(SIGNATURES)
 Computes mean time of the signal.
 """
-meantime(s::SampledSignal) = wmean(domain(s), abs2.(samples(s)))
-meantime(s; fs) = wmean((0:size(s,1)-1)/fs, abs2.(s))
+meantime(s::SampledSignal) = _realtype(s).(_wmean(domain(s), abs2.(samples(s))))
+meantime(s; fs) = _realtype(s).(_wmean((0:size(s,1)-1)/fs, abs2.(s)))
 
 """
 $(SIGNATURES)
 Computes RMS duration of the signal.
 """
-rmsduration(s::SampledSignal) = sqrt.(wmean(domain(s).^2, abs2.(samples(s))) .- meantime(s).^2)
-rmsduration(s; fs) = sqrt.(wmean(((0:size(s,1)-1)/fs).^2, abs2.(s)) .- meantime(s; fs=fs).^2)
+rmsduration(s::SampledSignal) = _realtype(s).(sqrt.(_wmean(domain(s).^2, abs2.(samples(s))) .- _wmean(domain(s), abs2.(samples(s))).^2))
+rmsduration(s; fs) = _realtype(s).(sqrt.(_wmean(((0:size(s,1)-1)/fs).^2, abs2.(s)) .- _wmean((0:size(s,1)-1)/fs, abs2.(s)).^2))
 
 """
 $(SIGNATURES)
@@ -27,8 +27,8 @@ Computes instantaneous frequency of the signal.
 """
 function ifrequency(s; fs=framerate(s))
   s1 = analytic(s)
-  f1 = inHz(fs)/(2π) * diff(unwrap(angle.(s1); dims=1); dims=1)
-  f2 = Array{Float32}(undef, size(s))
+  f1 = _realtype(s1)(inHz(fs)/(2π)) * diff(unwrap(angle.(s1); dims=1); dims=1)
+  f2 = similar(samples(f1), float(real(eltype(s))), size(s))
   f2[1,:] = f1[1,:]
   f2[2:end-1,:] .= (f1[1:end-1,:] .+ f1[2:end,:])./2
   f2[end,:] = f1[end,:]
@@ -44,15 +44,15 @@ function meanfrequency(s::AbstractMatrix; fs=framerate(s), nfft=1024, window=not
   rv = mapslices(samples(s); dims=1) do s1
     p = welch_pgram(s1, min(nfft, length(s1)); fs=fs, window=window)
     f = freq(p)
-    wmean(f, power(p))
+    _wmean(f, power(p))
   end
-  dropdims(rv, dims=1)
+  _realtype(s).(dropdims(rv, dims=1))
 end
 
 function meanfrequency(s::AbstractVector; fs=framerate(s), nfft=1024, window=nothing)
   p = welch_pgram(s, min(nfft, length(s)); fs=inHz(fs), window=window)
   f = freq(p)
-  wmean(f, power(p))
+  _realtype(s)(_wmean(f, power(p)))
 end
 
 """
@@ -64,21 +64,21 @@ function rmsbandwidth(s::AbstractMatrix; fs=framerate(s), nfft=1024, window=noth
   rv = mapslices(samples(s); dims=1) do s1
     p = welch_pgram(s1, min(nfft, length(s1)); fs=fs, window=window)
     f = freq(p)
-    f0 = wmean(f, power(p))
-    sqrt.(wmean((f.-f0).^2, power(p)))
+    f0 = _wmean(f, power(p))
+    sqrt.(_wmean((f.-f0).^2, power(p)))
   end
-  dropdims(rv, dims=1)
+  _realtype(s).(dropdims(rv, dims=1))
 end
 
 function rmsbandwidth(s::AbstractVector; fs=framerate(s), nfft=1024, window=nothing)
   p = welch_pgram(s, min(nfft, length(s)); fs=inHz(fs), window=window)
   f = freq(p)
-  f0 = wmean(f, power(p))
-  sqrt.(wmean((f.-f0).^2, power(p)))
+  f0 = _wmean(f, power(p))
+  _realtype(s)(sqrt(_wmean((f.-f0).^2, power(p))))
 end
 
 ### utility functions
 
-wmean(x::AbstractVector, w::AbstractVector) = (x'w) / sum(w)
-wmean(x, w::AbstractVector) = sum(x.*w) ./ sum(w)
-wmean(x, w::AbstractMatrix) = dropdims(sum(x.*w; dims=1) ./ sum(w; dims=1), dims=1)
+_wmean(x::AbstractVector, w::AbstractVector) = (x'w) / sum(w)
+_wmean(x, w::AbstractVector) = sum(x.*w) ./ sum(w)
+_wmean(x, w::AbstractMatrix) = dropdims(sum(x.*w; dims=1) ./ sum(w; dims=1), dims=1)

@@ -4,7 +4,7 @@ import MetaArrays
 export spectrum, tobin
 
 struct SpectrumInfo
-  fs::Float32
+  fs::Float64
   n::Int
   onesided::Bool
   k0::Int
@@ -22,12 +22,12 @@ end
 const PaddedSpectrum = MetaArray{<:PeriodicView,SpectrumInfo,T} where T
 const NumericSpectrum = Union{MetaArray{<:Any,SpectrumInfo,<:Number,1},MetaArray{<:Any,SpectrumInfo,<:Number,2}}
 
-withinfo(X, m::SpectrumInfo) = MetaArray(m, X)
+_withinfo(X, m::SpectrumInfo) = MetaArray(m, X)
 
-spectruminfo(X::SampledSpectrum) = getfield(X, :meta)
+_spectruminfo(X::SampledSpectrum) = getfield(X, :meta)
 
-firstbin(X) = spectruminfo(X).k0 + firstindex(X, 1) - 1
-lastbin(X) = spectruminfo(X).k0 + lastindex(X, 1) - 1
+_firstbin(X) = _spectruminfo(X).k0 + firstindex(X, 1) - 1
+_lastbin(X) = _spectruminfo(X).k0 + lastindex(X, 1) - 1
 
 """
     spectrum(H, fs; onesided=false)
@@ -52,19 +52,22 @@ function spectrum(H::AbstractArray, fs; onesided=false, n=nothing)
     n === nothing || throw(ArgumentError("n is only needed for one-sided spectra"))
     n = m
   end
-  withinfo(H, SpectrumInfo(inHz(fs), n, onesided, 0))
+  _withinfo(H, SpectrumInfo(inHz(fs), n, onesided, 0))
 end
 
-fftspectrum(X, x::SampledSignal; onesided=false) =
-  withinfo(X, SpectrumInfo(framerate(x), nframes(x), onesided, 0))
+_fftspectrum(X, x::SampledSignal; onesided=false) =
+  _withinfo(X, SpectrumInfo(framerate(x), nframes(x), onesided, 0))
 
 SignalBase.framerate(X::SampledSpectrum) = X.fs
 
 samples(X::SampledSpectrum) = samples(getfield(X, :data))
 
-function Base.show(io::IO, mime::MIME"text/plain", X::SampledSpectrum)
-  m = spectruminfo(X)
-  print(io, "SampledSpectrum of ", m.n, "-point signal @ ", m.fs, " Hz, bins ", firstbin(X), ":", lastbin(X))
+Base.show(io::IO, mime::MIME"text/plain", X::SampledSpectrum) = _show(io, mime, X)
+Base.show(io::IO, mime::MIME"text/plain", X::MetaArray{<:AbstractRange,SpectrumInfo}) = _show(io, mime, X)
+
+function _show(io, mime, X::SampledSpectrum)
+  m = _spectruminfo(X)
+  print(io, "SampledSpectrum of ", m.n, "-point signal @ ", m.fs, " Hz, bins ", _firstbin(X), ":", _lastbin(X))
   m.onesided && print(io, ", one-sided")
   X isa PaddedSpectrum && print(io, ", padded")
   print(io, ", ")
@@ -79,28 +82,28 @@ Base.axes(p::PeriodicView) = axes(p.data)
 Base.checkbounds(::Type{Bool}, p::PeriodicView, i::PaddedIndex, j::PaddedIndex...) =
   Base.checkbounds_indices(Bool, Base.tail(axes(p.data)), j)
 
-function binvalue(p::PeriodicView{T}, k, j...) where T
+function _binvalue(p::PeriodicView{T}, k, j...) where T
   m = p.info
   b1 = m.k0 + firstindex(p.data, 1) - 1
   b1 ≤ k ≤ b1 + size(p.data, 1) - 1 ? p.data[firstindex(p.data, 1) + k - b1, j...] : zero(T)
 end
 
-function periodicvalue(p::PeriodicView, i, j...)
+function _periodicvalue(p::PeriodicView, i, j...)
   m = p.info
   k = m.k0 + i - 1
   if m.onesided
     kk = mod(k, m.n)
-    kk ≤ m.n ÷ 2 ? binvalue(p, kk, j...) : conj(binvalue(p, m.n - kk, j...))
+    kk ≤ m.n ÷ 2 ? _binvalue(p, kk, j...) : conj(_binvalue(p, m.n - kk, j...))
   else
     b1 = m.k0 + firstindex(p.data, 1) - 1
-    binvalue(p, b1 + mod(k - b1, m.n), j...)
+    _binvalue(p, b1 + mod(k - b1, m.n), j...)
   end
 end
 
 Base.getindex(p::PeriodicView{T,1}, i::Int) where T =
-  checkbounds(Bool, p.data, i) ? @inbounds(p.data[i]) : periodicvalue(p, i)
+  checkbounds(Bool, p.data, i) ? @inbounds(p.data[i]) : _periodicvalue(p, i)
 Base.getindex(p::PeriodicView{T,2}, i::Int, j::Int) where T =
-  checkbounds(Bool, p.data, i, j) ? @inbounds(p.data[i, j]) : periodicvalue(p, i, j)
+  checkbounds(Bool, p.data, i, j) ? @inbounds(p.data[i, j]) : _periodicvalue(p, i, j)
 
 samples(p::PeriodicView) = samples(p.data)
 
@@ -124,48 +127,48 @@ track of its bins.
 A padded spectrum can be inverted with `ifft` or `irfft`, which select one period
 of it. This allows a band of a spectrum to be inverted, e.g. `ifft(padded(X[a:b]))`.
 """
-nokeywords(kwargs) = isempty(kwargs) || throw(ArgumentError("spectra are padded with zeros, without keyword options"))
-
-padded(X::PaddedSpectrum; kwargs...) = (nokeywords(kwargs); X)
+padded(X::PaddedSpectrum; kwargs...) = (_nokeywords(kwargs); X)
 
 function padded(X::SampledSpectrum; kwargs...)
-  nokeywords(kwargs)
-  withinfo(PeriodicView(getfield(X, :data), spectruminfo(X)), spectruminfo(X))
+  _nokeywords(kwargs)
+  _withinfo(PeriodicView(getfield(X, :data), _spectruminfo(X)), _spectruminfo(X))
 end
 
 function padded(X::SampledSpectrum, padding; kwargs...)
-  nokeywords(kwargs)
+  _nokeywords(kwargs)
   X isa PaddedSpectrum && throw(ArgumentError("spectrum is already padded indefinitely"))
   left, right = length(padding) == 1 ? (padding, padding) : (padding[1], padding[2])
-  m = spectruminfo(X)
+  m = _spectruminfo(X)
   if m.onesided
-    firstbin(X) - left ≥ 0 && lastbin(X) + right ≤ m.n ÷ 2 ||
+    _firstbin(X) - left ≥ 0 && _lastbin(X) + right ≤ m.n ÷ 2 ||
       throw(ArgumentError("one-sided spectrum can only be padded within bins 0:$(m.n ÷ 2)"))
   else
     size(X, 1) + left + right ≤ m.n ||
       throw(ArgumentError("spectrum can only be padded within one period of $(m.n) bins"))
   end
-  withinfo(samples(padded(samples(X), (left, right))), SpectrumInfo(m.fs, m.n, m.onesided, firstbin(X) - left))
+  _withinfo(samples(padded(samples(X), (left, right))), SpectrumInfo(m.fs, m.n, m.onesided, _firstbin(X) - left))
 end
+
+_nokeywords(kwargs) = isempty(kwargs) || throw(ArgumentError("spectra are padded with zeros, without keyword options"))
 
 ### indexing
 
-toindex(X, i) = i
+_toindex(X, i) = i
 
-function toindex(X, t::Tuple{Units.Unitful.Frequency,Units.Unitful.Frequency})
+function _toindex(X, t::Tuple{Units.Unitful.Frequency,Units.Unitful.Frequency})
   r = tobin(t, X)
   X isa PaddedSpectrum || Base.checkindex(Bool, axes(X, 1), r) ||
     throw(ArgumentError("frequency band $(t[1]) to $(t[2]) is outside the spectrum; use fftshift() or padded() for negative frequencies"))
   r
 end
 
-sliceinfo(X, i) = ndims(X) == 1 ? sliceinfo(spectruminfo(X), i) : nothing
-sliceinfo(X, i, j...) = sliceinfo(spectruminfo(X), i)
-sliceinfo(m::SpectrumInfo, i) = nothing
-sliceinfo(m::SpectrumInfo, ::Colon) = m
-sliceinfo(m::SpectrumInfo, i::AbstractUnitRange{<:Integer}) = SpectrumInfo(m.fs, m.n, m.onesided, m.k0 + first(i) - 1)
+_sliceinfo(X, i) = ndims(X) == 1 ? _sliceinfo(_spectruminfo(X), i) : nothing
+_sliceinfo(X, i, j...) = _sliceinfo(_spectruminfo(X), i)
+_sliceinfo(m::SpectrumInfo, i) = nothing
+_sliceinfo(m::SpectrumInfo, ::Colon) = m
+_sliceinfo(m::SpectrumInfo, i::AbstractUnitRange{<:Integer}) = SpectrumInfo(m.fs, m.n, m.onesided, m.k0 + first(i) - 1)
 
-function sliceinfo(m::SpectrumInfo, i::AbstractRange{<:Integer})
+function _sliceinfo(m::SpectrumInfo, i::AbstractRange{<:Integer})
   s = step(i)
   s == 1 && return SpectrumInfo(m.fs, m.n, m.onesided, m.k0 + first(i) - 1)
   k = m.k0 + first(i) - 1
@@ -174,33 +177,33 @@ function sliceinfo(m::SpectrumInfo, i::AbstractRange{<:Integer})
   SpectrumInfo(m.fs, m.n ÷ s, m.onesided, k ÷ s)
 end
 
-function sidedness(X, m::SpectrumInfo, i)
+function _sidedness(X, m::SpectrumInfo, i)
   X isa PaddedSpectrum && m.onesided || return m
   len = i isa Colon ? size(X, 1) : length(i)
   0 ≤ m.k0 && m.k0 + len - 1 ≤ m.n ÷ 2 && return m
   SpectrumInfo(m.fs, m.n, false, m.k0)
 end
 
-function spectrumindex(f, X, I...)
-  J = map(i -> toindex(X, i), I)
+function _spectrumindex(f, X, I...)
+  J = map(i -> _toindex(X, i), I)
   data = getfield(X, :data)
-  m = sliceinfo(X, J...)
-  m === nothing ? f(data, J...) : withinfo(f(data, J...), sidedness(X, m, first(J)))
+  m = _sliceinfo(X, J...)
+  m === nothing ? f(data, J...) : _withinfo(f(data, J...), _sidedness(X, m, first(J)))
 end
 
-Base.getindex(X::SampledSpectrum, i...) = spectrumindex(getindex, X, i...)
+Base.getindex(X::SampledSpectrum, i...) = _spectrumindex(getindex, X, i...)
 Base.getindex(X::SampledSpectrum, i::Int...) = getindex(getfield(X, :data), i...)
-Base.view(X::SampledSpectrum, i...) = spectrumindex(view, X, i...)
-Base.view(X::SampledSpectrum, i::Union{Real,AbstractArray}...) = spectrumindex(view, X, i...)
-Base.view(X::SampledSpectrum, i::Union{Real,Base.AbstractCartesianIndex,AbstractArray}...) = spectrumindex(view, X, i...)
+Base.view(X::SampledSpectrum, i...) = _spectrumindex(view, X, i...)
+Base.view(X::SampledSpectrum, i::Union{Real,AbstractArray}...) = _spectrumindex(view, X, i...)
+Base.view(X::SampledSpectrum, i::Union{Real,Base.AbstractCartesianIndex,AbstractArray}...) = _spectrumindex(view, X, i...)
 
 Base.setindex!(X::SampledSpectrum, v, t::Tuple{Units.Unitful.Frequency,Units.Unitful.Frequency}, j...) =
   setindex!(X, v, tobin(t, X), j...)
 
 ### concatenation
 
-function samegrid(X, Y)
-  a, b = spectruminfo(X), spectruminfo(Y)
+function _samegrid(X, Y)
+  a, b = _spectruminfo(X), _spectruminfo(Y)
   a.fs == b.fs && a.n == b.n && a.onesided == b.onesided
 end
 
@@ -208,22 +211,22 @@ function Base.vcat(X::NumericSpectrum, Xs::AbstractVecOrMat{<:Number}...)
   all(x -> x isa SampledSpectrum, Xs) || return vcat(samples(X), map(samples, Xs)...)
   prev = X
   for x ∈ Xs
-    samegrid(X, x) && firstbin(x) == lastbin(prev) + 1 ||
+    _samegrid(X, x) && _firstbin(x) == _lastbin(prev) + 1 ||
       throw(ArgumentError("spectra must be contiguous segments of the same FFT grid to be concatenated"))
     prev = x
   end
-  m = spectruminfo(X)
-  m.onesided || lastbin(prev) - firstbin(X) < m.n ||
+  m = _spectruminfo(X)
+  m.onesided || _lastbin(prev) - _firstbin(X) < m.n ||
     throw(ArgumentError("concatenated spectrum exceeds one period of $(m.n) bins"))
-  withinfo(vcat(samples(X), map(samples, Xs)...), SpectrumInfo(m.fs, m.n, m.onesided, firstbin(X)))
+  _withinfo(vcat(samples(X), map(samples, Xs)...), SpectrumInfo(m.fs, m.n, m.onesided, _firstbin(X)))
 end
 
 function Base.hcat(X::NumericSpectrum, Xs::AbstractVecOrMat{<:Number}...)
   all(x -> x isa SampledSpectrum, Xs) || return hcat(samples(X), map(samples, Xs)...)
-  all(x -> samegrid(X, x) && firstbin(x) == firstbin(X) && lastbin(x) == lastbin(X), Xs) ||
+  all(x -> _samegrid(X, x) && _firstbin(x) == _firstbin(X) && _lastbin(x) == _lastbin(X), Xs) ||
     throw(ArgumentError("spectra must have identical FFT grids to be concatenated as channels"))
-  m = spectruminfo(X)
-  withinfo(hcat(samples(X), map(samples, Xs)...), SpectrumInfo(m.fs, m.n, m.onesided, firstbin(X)))
+  m = _spectruminfo(X)
+  _withinfo(hcat(samples(X), map(samples, Xs)...), SpectrumInfo(m.fs, m.n, m.onesided, _firstbin(X)))
 end
 
 ### frequencies
@@ -236,7 +239,7 @@ frequencies are not wrapped, so an unshifted two-sided spectrum spans `0` to
 `fs`, and a shifted one spans `-fs/2` to `fs/2`. Use [`fftfreq`](@ref) for
 frequencies wrapped to the interval `[-fs/2, fs/2)`.
 """
-domain(X::SampledSpectrum) = (firstbin(X):lastbin(X)) .* (Float64(framerate(X)) / spectruminfo(X).n)
+domain(X::SampledSpectrum) = (_firstbin(X):_lastbin(X)) .* (framerate(X) / _spectruminfo(X).n)
 
 """
     fftfreq(X::SampledSpectrum)
@@ -246,8 +249,8 @@ interval `[-fs/2, fs/2)` for two-sided spectra.
 """
 function AbstractFFTs.fftfreq(X::SampledSpectrum)
   f = collect(domain(X))
-  spectruminfo(X).onesided && return f
-  fs = Float64(framerate(X))
+  _spectruminfo(X).onesided && return f
+  fs = framerate(X)
   mod.(f .+ fs / 2, fs) .- fs / 2
 end
 
@@ -258,8 +261,8 @@ end
 Frequencies of the bins of an `n`-point FFT of signal `x`. If `n` is not
 specified, the number of frames in `x` is used.
 """
-AbstractFFTs.fftfreq(x::SampledSignal) = fftfreq(nframes(x), Float64(framerate(x)))
-AbstractFFTs.fftfreq(n::Integer, x::SampledSignal) = fftfreq(n, Float64(framerate(x)))
+AbstractFFTs.fftfreq(x::SampledSignal) = fftfreq(nframes(x), framerate(x))
+AbstractFFTs.fftfreq(n::Integer, x::SampledSignal) = fftfreq(n, framerate(x))
 
 """
     tobin(f, X::SampledSpectrum)
@@ -281,7 +284,7 @@ julia> tobin((1kHz, 2kHz), X)
 126:251
 ```
 """
-tobin(f, X::SampledSpectrum) = round.(Int, inHz.(f) .* (spectruminfo(X).n / Float64(framerate(X)))) .- spectruminfo(X).k0 .+ 1
+tobin(f, X::SampledSpectrum) = round.(Int, inHz.(f) .* (_spectruminfo(X).n / framerate(X))) .- _spectruminfo(X).k0 .+ 1
 tobin(f::Tuple{Any,Any}, X::SampledSpectrum) = UnitRange(tobin(f[1], X), tobin(f[2], X))
 tobin(f, fs, n) = round.(Int, inHz.(f) .* (n / inHz(fs))) .+ 1
 tobin(f::Tuple{Any,Any}, fs, n) = UnitRange(tobin(f[1], fs, n), tobin(f[2], fs, n))
@@ -292,8 +295,8 @@ tobin(f::Tuple{Any,Any}, fs, n) = UnitRange(tobin(f[1], fs, n), tobin(f[2], fs, 
 Gets the frequency (in Hz) of the `i`th bin of spectrum `X`. The index `i` can be
 a range or an array of indices, and may lie outside `X` for padded spectra.
 """
-DSP.freq(i::Real, X::SampledSpectrum) = (spectruminfo(X).k0 + i - 1) * (Float64(framerate(X)) / spectruminfo(X).n)
-DSP.freq(i::AbstractArray{<:Real}, X::SampledSpectrum) = (spectruminfo(X).k0 .+ i .- 1) .* (Float64(framerate(X)) / spectruminfo(X).n)
+DSP.freq(i::Real, X::SampledSpectrum) = (_spectruminfo(X).k0 + i - 1) * (framerate(X) / _spectruminfo(X).n)
+DSP.freq(i::AbstractArray{<:Real}, X::SampledSpectrum) = (_spectruminfo(X).k0 .+ i .- 1) .* (framerate(X) / _spectruminfo(X).n)
 
 ### values between bins
 
@@ -335,97 +338,97 @@ julia> abs(X(1050))
 ```
 """
 function (X::SampledSpectrum)(f::FrequencyLike)
-  B, ks = binswithindices(X)
-  dtftvalue(B, ks, fractionalbin(f, X))
+  B, ks = _binswithindices(X)
+  _dtftvalue(B, ks, _fractionalbin(f, X))
 end
 
 function (X::SampledSpectrum)(f::FrequencyLike, ch::Integer)
   Base.checkindex(Bool, axes(X, 2), ch) || throw(BoundsError(X, (f, ch)))
-  B, ks = binswithindices(X)
-  dtftvalue(B, ks, fractionalbin(f, X), ch)
+  B, ks = _binswithindices(X)
+  _dtftvalue(B, ks, _fractionalbin(f, X), ch)
 end
 
 function (X::SampledSpectrum)(f::AbstractVector)
-  B, ks = binswithindices(X)
-  dtftvalue(B, ks, fractionalbin.(f, Ref(X)))
+  B, ks = _binswithindices(X)
+  _dtftvalue(B, ks, _fractionalbin.(f, Ref(X)))
 end
 
 function (X::SampledSpectrum)(f::AbstractVector, ch::Integer)
   Base.checkindex(Bool, axes(X, 2), ch) || throw(BoundsError(X, (f, ch)))
-  B, ks = binswithindices(X)
-  [dtftvalue(B, ks, fractionalbin(f1, X), ch) for f1 ∈ f]
+  B, ks = _binswithindices(X)
+  [_dtftvalue(B, ks, _fractionalbin(f1, X), ch) for f1 ∈ f]
 end
 
-fractionalbin(f, X) = Float64(inHz(f)) * spectruminfo(X).n / Float64(framerate(X))
+_fractionalbin(f, X) = Float64(inHz(f)) * _spectruminfo(X).n / framerate(X)
 
 # bins of a complete spectrum, with the FFT bin number of each row
-function binswithindices(X::SampledSpectrum)
-  m = spectruminfo(X)
-  X isa PaddedSpectrum && return gatherbins(X, 0:m.n-1), 0:m.n-1
-  m.onesided && return gatherbins(padded(withinfo(onesidedbins(X), m)), 0:m.n-1), 0:m.n-1
-  size(X, 1) == m.n || incomplete(X)
-  samples(X), firstbin(X):lastbin(X)
+function _binswithindices(X::SampledSpectrum)
+  m = _spectruminfo(X)
+  X isa PaddedSpectrum && return _gatherbins(X, 0:m.n-1), 0:m.n-1
+  m.onesided && return _gatherbins(padded(_withinfo(_onesidedbins(X), m)), 0:m.n-1), 0:m.n-1
+  size(X, 1) == m.n || _incomplete(X)
+  samples(X), _firstbin(X):_lastbin(X)
 end
 
-dtftvalue(B::AbstractVector, ks, ν::Real) = dtftvalue(B, ks, ν, 1)
-dtftvalue(B::AbstractMatrix, ks, ν::Real) = [dtftvalue(B, ks, ν, j) for j ∈ axes(B, 2)]
-dtftvalue(B::AbstractVector, ks, νs::AbstractVector) = [dtftvalue(B, ks, ν, 1) for ν ∈ νs]
-dtftvalue(B::AbstractMatrix, ks, νs::AbstractVector) = [dtftvalue(B, ks, ν, j) for ν ∈ νs, j ∈ axes(B, 2)]
+_dtftvalue(B::AbstractVector, ks, ν::Real) = _dtftvalue(B, ks, ν, 1)
+_dtftvalue(B::AbstractMatrix, ks, ν::Real) = [_dtftvalue(B, ks, ν, j) for j ∈ axes(B, 2)]
+_dtftvalue(B::AbstractVector, ks, νs::AbstractVector) = [_dtftvalue(B, ks, ν, 1) for ν ∈ νs]
+_dtftvalue(B::AbstractMatrix, ks, νs::AbstractVector) = [_dtftvalue(B, ks, ν, j) for ν ∈ νs, j ∈ axes(B, 2)]
 
-function dtftvalue(B, ks, ν::Real, ch)
+function _dtftvalue(B, ks, ν::Real, ch)
   T = complex(float(eltype(B)))
   n = length(ks)
   acc = zero(T)
   for (i, k) ∈ zip(axes(B, 1), ks)
-    acc += T(dirichlet(ν - k, n)) * B[i, ch]
+    acc += T(_dirichlet(ν - k, n)) * B[i, ch]
   end
   acc
 end
 
 # DTFT at fractional bin δ of a unit bin at 0 of an n-point DFT
-function dirichlet(δ, n)
+function _dirichlet(δ, n)
   isinteger(δ / n) && return one(ComplexF64)
   cispi(-δ * (n - 1) / n) * sinpi(δ) / (n * sinpi(δ / n))
 end
 
 ### transforms
 
-function checkregion(region)
+function _checkregion(region)
   region ∈ (1, (1,), 1:1) ||
     throw(ArgumentError("signals are transformed along time (dimension 1) only; use samples() for other regions"))
 end
 
-function gatherbins(X::PaddedSpectrum, bins)
-  k0 = spectruminfo(X).k0
+function _gatherbins(X::PaddedSpectrum, bins)
+  k0 = _spectruminfo(X).k0
   p = getfield(X, :data)
   ndims(p) == 1 ? [p[k - k0 + 1] for k ∈ bins] : [p[k - k0 + 1, j] for k ∈ bins, j ∈ axes(p, 2)]
 end
 
-function incomplete(X)
-  m = spectruminfo(X)
+function _incomplete(X)
+  m = _spectruminfo(X)
   !m.onesided && size(X, 1) == m.n &&
     throw(ArgumentError("spectrum is shifted; use ifftshift() or padded() before inverting"))
   throw(ArgumentError("spectrum is incomplete; use padded() to zero-fill the missing bins"))
 end
 
-function twosidedbins(X::SampledSpectrum)
-  m = spectruminfo(X)
+function _twosidedbins(X::SampledSpectrum)
+  m = _spectruminfo(X)
   m.onesided && throw(ArgumentError("spectrum is one-sided; use irfft() or brfft(), or padded() to invert"))
-  size(X, 1) == m.n && mod(firstbin(X), m.n) == 0 || incomplete(X)
+  size(X, 1) == m.n && mod(_firstbin(X), m.n) == 0 || _incomplete(X)
   samples(X)
 end
 
-twosidedbins(X::PaddedSpectrum) = gatherbins(X, 0:spectruminfo(X).n-1)
+_twosidedbins(X::PaddedSpectrum) = _gatherbins(X, 0:_spectruminfo(X).n-1)
 
-function onesidedbins(X::SampledSpectrum)
-  m = spectruminfo(X)
+function _onesidedbins(X::SampledSpectrum)
+  m = _spectruminfo(X)
   nbins = m.n ÷ 2 + 1
-  m.onesided || return collect(selectdim(twosidedbins(X), 1, 1:nbins))
-  size(X, 1) == nbins && firstbin(X) == 0 || incomplete(X)
+  m.onesided || return collect(selectdim(_twosidedbins(X), 1, 1:nbins))
+  size(X, 1) == nbins && _firstbin(X) == 0 || _incomplete(X)
   samples(X)
 end
 
-onesidedbins(X::PaddedSpectrum) = gatherbins(X, 0:spectruminfo(X).n÷2)
+_onesidedbins(X::PaddedSpectrum) = _gatherbins(X, 0:_spectruminfo(X).n÷2)
 
 """
     fft(x::SampledSignal)
@@ -442,40 +445,40 @@ padded spectrum, from which one period is selected. `irfft` uses the non-negativ
 frequency bins, so it also accepts two-sided spectra.
 """
 AbstractFFTs.fft(x::SampledSignal, region=1; kwargs...) =
-  (checkregion(region); fftspectrum(fft(samples(x), 1; kwargs...), x))
+  (_checkregion(region); _fftspectrum(fft(samples(x), 1; kwargs...), x))
 
 AbstractFFTs.rfft(x::SampledSignal, region=1; kwargs...) =
-  (checkregion(region); fftspectrum(rfft(samples(x), 1; kwargs...), x; onesided=true))
+  (_checkregion(region); _fftspectrum(rfft(samples(x), 1; kwargs...), x; onesided=true))
 
 for f ∈ (:ifft, :bfft)
   @eval AbstractFFTs.$f(x::SampledSignal, args...; kwargs...) = $f(samples(x), args...; kwargs...)
   @eval function AbstractFFTs.$f(X::SampledSpectrum, region=1; kwargs...)
-    checkregion(region)
-    signal($f(twosidedbins(X), 1; kwargs...), framerate(X))
+    _checkregion(region)
+    signal($f(_twosidedbins(X), 1; kwargs...), framerate(X))
   end
 end
 
 for f ∈ (:irfft, :brfft)
   @eval AbstractFFTs.$f(x::SampledSignal, d::Integer, args...; kwargs...) = $f(samples(x), d, args...; kwargs...)
-  @eval AbstractFFTs.$f(X::SampledSpectrum; kwargs...) = signal($f(onesidedbins(X), spectruminfo(X).n, 1; kwargs...), framerate(X))
+  @eval AbstractFFTs.$f(X::SampledSpectrum; kwargs...) = signal($f(_onesidedbins(X), _spectruminfo(X).n, 1; kwargs...), framerate(X))
   @eval function AbstractFFTs.$f(X::SampledSpectrum, d::Integer, region=1; kwargs...)
-    checkregion(region)
-    d == spectruminfo(X).n ||
-      throw(ArgumentError("spectrum is from a $(spectruminfo(X).n)-point FFT, so cannot be inverted to $d points"))
+    _checkregion(region)
+    d == _spectruminfo(X).n ||
+      throw(ArgumentError("spectrum is from a $(_spectruminfo(X).n)-point FFT, so cannot be inverted to $d points"))
     $f(X; kwargs...)
   end
 end
 
 for (f, from, to) ∈ ((:fftshift, :(0), :(-(m.n ÷ 2))), (:ifftshift, :(-(m.n ÷ 2)), :(0)))
   @eval function AbstractFFTs.$f(X::SampledSpectrum, dims=1)
-    checkregion(dims)
-    m = spectruminfo(X)
+    _checkregion(dims)
+    m = _spectruminfo(X)
     X isa PaddedSpectrum && throw(ArgumentError("padded spectra need not be shifted, as inverse transforms select one period"))
     m.onesided && throw(ArgumentError("one-sided spectra cannot be shifted"))
     size(X, 1) == m.n || throw(ArgumentError("only complete spectra can be shifted"))
-    mod(firstbin(X) - $from, m.n) == 0 ||
+    mod(_firstbin(X) - $from, m.n) == 0 ||
       throw(ArgumentError($(f == :fftshift ? "spectrum is already shifted" : "spectrum is not shifted")))
-    withinfo($f(samples(X), 1), SpectrumInfo(m.fs, m.n, false, $to))
+    _withinfo($f(samples(X), 1), SpectrumInfo(m.fs, m.n, false, $to))
   end
 end
 

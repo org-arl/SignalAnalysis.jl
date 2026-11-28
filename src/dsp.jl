@@ -1,10 +1,10 @@
 export fir, iir, removedc, removedc!, demon
 export upconvert, downconvert, rrcosfir, rcosfir
 export mseq, gmseq, circconv, circcorr, goertzel, pll, hadamard
-export mfilter, findsignal, dzt, idzt
+export mfilter, findsignal, peaks, dzt, idzt
 export istft, whiten, filt, filtfilt, resample, delay, delay!, compose, decompose
 
-function responsetype(f1, f2, fs, bandstop)
+function _responsetype(f1, f2, fs, bandstop)
   fs = inHz(fs)
   if f1 == 0
     bandstop && throw(ArgumentError("bandstop filters need both band edges f1 and f2"))
@@ -22,16 +22,18 @@ end
 """
     fir(n, f1, f2=nothing; fs=2.0, bandstop=false)
     fir(method, f1, f2=nothing; fs=2.0, bandstop=false)
+    fir(T, n, f1, f2=nothing; fs=2.0, bandstop=false)
 
 Designs a FIR filter with a passband from `f1` to `f2`. If frame rate `fs` is not
 specified, `f1` and `f2` are given in normalized units (1.0 being Nyquist). If `f1`
 is 0, the designed filter is a lowpass filter, and if `f2` is `nothing` then it is
 a highpass filter. If `bandstop` is `true`, the band from `f1` to `f2` is rejected
-instead.
+instead. If a type `T` is given first (e.g. `fir(Float32, 127, 0, 10kHz; fs=44.1kHz)`),
+the filter taps are of that type.
 
 The filter is returned as a vector of taps, and can be applied using `filt(f, x)`
-or `filtfilt(f, x)`. If an integer `n` is given, a `n`-tap Hann-windowed filter is
-designed. Otherwise
+or `filtfilt(f, x)`, which promote the signal and the filter to a common type. If
+an integer `n` is given, a `n`-tap Hann-windowed filter is designed. Otherwise
 `method` is a `DSP.FIRWindow` design method, such as `FIRWindow(hamming(63))` or
 `FIRWindow(; transitionwidth=0.05, attenuation=60)`. Highpass and bandstop filters
 need an odd number of taps.
@@ -70,11 +72,14 @@ function fir(n::Integer, f1, f2=nothing; fs=2.0, bandstop=false, method=nothing)
 end
 
 fir(method::FIRWindow, f1, f2=nothing; fs=2.0, bandstop=false) =
-  digitalfilter(responsetype(f1, f2, fs, bandstop), method)
+  digitalfilter(_responsetype(f1, f2, fs, bandstop), method)
+
+fir(::Type{T}, args...; kwargs...) where T = T.(fir(args...; kwargs...))
 
 """
     iir(n, f1, f2=nothing; fs=2.0, bandstop=false)
     iir(method, f1, f2=nothing; fs=2.0, bandstop=false)
+    iir(T, n, f1, f2=nothing; fs=2.0, bandstop=false)
 
 Designs an IIR filter with a passband from `f1` to `f2`. If frame rate `fs` is not
 specified, `f1` and `f2` are given in normalized units (1.0 being Nyquist). If `f1`
@@ -85,7 +90,9 @@ instead.
 If an integer `n` is given, an order `n` Butterworth filter is designed. Otherwise
 `method` is a DSP.jl IIR design method, such as `Butterworth(n)`,
 `Chebyshev1(n, ripple)`, `Chebyshev2(n, ripple)` or `Elliptic(n, rp, rs)`.
-Bandpass and bandstop filters have twice the order of the design method.
+Bandpass and bandstop filters have twice the order of the design method. If a type
+`T` is given first (e.g. `iir(Float32, 4, 0, 1kHz; fs=8kHz)`), the filter is designed
+in double precision and its coefficients are then converted to that type.
 
 The filter is returned as `DSP.SecondOrderSections`, for numerical stability, and
 can be applied using `filt(f, x)` or `filtfilt(f, x)`. Numerator and denominator
@@ -107,7 +114,9 @@ iir(n::Integer, f1, f2=nothing; fs=2.0, bandstop=false) =
   iir(Butterworth(n), f1, f2; fs, bandstop)
 
 iir(method::FilterCoefficients{:s}, f1, f2=nothing; fs=2.0, bandstop=false) =
-  convert(SecondOrderSections, digitalfilter(responsetype(f1, f2, fs, bandstop), method))
+  convert(SecondOrderSections, digitalfilter(_responsetype(f1, f2, fs, bandstop), method))
+
+iir(::Type{T}, args...; kwargs...) where T = convert(SecondOrderSections{:z,T,T}, iir(args...; kwargs...))
 
 """
 $(SIGNATURES)
@@ -123,7 +132,7 @@ function removedc!(s; α=0.95)
     end
     s[2:end,k] .+= -s[1:end-1,k]
   end
-  s *= sqrt(α)
+  s .*= _realtype(s)(sqrt(α))
   return s
 end
 
@@ -144,7 +153,8 @@ frequency and downsampled. Supported downsampling methods are `:rms` (default),
 """
 function demon(x; fs=framerate(x), downsample=250, method=:rms, cutoff=1.0)
   local y
-  fs /= downsample
+  T = _realtype(x)
+  fs_out = fs / downsample
   for k = 1:size(x,2)
     if downsample == 1
       y1 = abs.(hilbert(x[:,k]))
@@ -153,23 +163,23 @@ function demon(x; fs=framerate(x), downsample=250, method=:rms, cutoff=1.0)
     elseif method == :mean
       y1 = mean.(Periodograms.arraysplit(abs.(hilbert(x[:,k])), downsample, 0))
     elseif method == :fir
-      aaf = fir(127, 0, 0.48fs; fs=fs)
+      aaf = fir(T, 127, 0, 0.48fs_out; fs=fs)
       y1 = filtfilt(aaf, abs.(hilbert(x[:,k])))[1:downsample:end]
     else
       throw(ArgumentError("Unknown method"))
     end
     if k == 1
-      y = zeros(length(y1), size(x,2))
+      y = zeros(T, length(y1), size(x,2))
     end
     y[:,k] .= y1
   end
   maxflen = length(y)÷4
   mod(maxflen, 2) == 0 && (maxflen += 1)
-  hpf = fir(min(127, maxflen), cutoff; fs=fs)
-  signal(filtfilt(hpf, y), fs)
+  hpf = fir(T, min(127, maxflen), cutoff; fs=fs_out)
+  signal(filtfilt(hpf, y), fs_out)
 end
 
-function demon(x::AbstractVector{T}; fs=framerate(x), downsample=250, method=:rms, cutoff=1.0) where T
+function demon(x::AbstractVector; fs=framerate(x), downsample=250, method=:rms, cutoff=1.0)
   y = @view samples(x)[:,1:1]
   z = demon(y, fs=fs, downsample=downsample, method=method, cutoff=cutoff)
   signal(dropdims(samples(z), dims=2), framerate(z))
@@ -178,41 +188,49 @@ end
 """
 $(SIGNATURES)
 Converts baseband signal with `sps` symbols per passband sample to a real
-passband signal centered around carrier frequency `fc`.
+passband signal centered around carrier frequency `fc`. The default `pulseshape`
+has the precision of the signal. The signal and a given `pulseshape` are promoted
+to a common type.
 """
-function upconvert(s::AbstractVector, sps, fc, pulseshape=rrcosfir(0.25, sps); fs=framerate(s))
+function upconvert(s::AbstractVector, sps, fc, pulseshape=rrcosfir(_realtype(s), 0.25, sps); fs=framerate(s))
   if sps != 1
     pad = cld(length(pulseshape), 2*sps) - 1
-    s = vcat(zeros(pad), complex.(s), zeros(pad))
-    s = signal(resample(s, sps, pulseshape), sps*fs)
+    z = zeros(complex(_realtype(s)), pad)
+    s = signal(resample(vcat(z, complex.(s), z), sps, pulseshape), sps*fs)
+  else
+    s = signal(s, fs)
   end
-  √2 * real.(s .* cis.(2π * inHz(fc) * domain(s)))
+  _sqrt2(s) * real.(s .* _carrier(_realtype(s), fc, s))
 end
 
-function upconvert(s::AbstractMatrix, sps, fc, pulseshape=rrcosfir(0.25, sps); fs=framerate(s))
-  mapreduce(hcat, eachcol(s)) do x
-    upconvert(x, sps, fc, pulseshape; fs=fs)
-  end[:,:]
+function upconvert(s::AbstractMatrix, sps, fc, pulseshape=rrcosfir(_realtype(s), 0.25, sps); fs=framerate(s))
+  _mapchannels(x -> upconvert(x, sps, fc, pulseshape; fs=fs), s)
 end
 
 """
 $(SIGNATURES)
 Converts passband signal centered around carrier frequency `fc` to baseband,
 and downsamples it by a factor of `sps`. If the `pulseshape` is specified to
-be `nothing`, downsampling is performed without filtering.
+be `nothing`, downsampling is performed without filtering. The default `pulseshape`
+has the precision of the signal. The signal and a given `pulseshape` are promoted
+to a common type.
 """
-function downconvert(s::AbstractVector, sps, fc, pulseshape=rrcosfir(0.25, sps); fs=framerate(s))
+function downconvert(s::AbstractVector, sps, fc, pulseshape=rrcosfir(_realtype(s), 0.25, sps); fs=framerate(s))
   s = signal(analytic(s), fs)
-  s = s .* cis.(-2π * inHz(fc) * domain(s))
+  s = s .* conj.(_carrier(_realtype(s), fc, s))
   sps == 1 && return signal(s, fs)
-  pulseshape == nothing && return signal(s[1:sps:end,:], fs/sps)
+  pulseshape == nothing && return signal(s[1:sps:end], fs/sps)
   signal(resample(s, 1//sps, pulseshape), fs/sps)
 end
 
-function downconvert(s::AbstractMatrix, sps, fc, pulseshape=rrcosfir(0.25, sps); fs=framerate(s))
-  mapreduce(hcat, eachcol(s)) do x
-    downconvert(x, sps, fc, pulseshape; fs=fs)
-  end[:,:]
+function downconvert(s::AbstractMatrix, sps, fc, pulseshape=rrcosfir(_realtype(s), 0.25, sps); fs=framerate(s))
+  _mapchannels(x -> downconvert(x, sps, fc, pulseshape; fs=fs), s)
+end
+
+function _mapchannels(f, s)
+  ys = map(f, eachcol(s))
+  y = stack(samples, ys)
+  first(ys) isa SampledSignal ? signal(y, framerate(first(ys))) : y
 end
 
 """
@@ -235,6 +253,23 @@ function rrcosfir(β, sps, span = β < 0.68 ? 33-floor(Int, 44β) : 4)
   end
   h / √sum(h.^2)
 end
+
+"""
+    rrcosfir(T, β, sps[, span])
+    rcosfir(T, β, sps[, span])
+    mseq(T, m)
+    gmseq(T, m[, θ])
+    hadamard(T, k)
+    hadamard(T, i, k)
+
+Generate the filter, sequence or matrix with elements of type `T` (e.g.
+`rrcosfir(Float32, 0.25, 4)` or `gmseq(ComplexF32, 12)`).
+"""
+rrcosfir(::Type{T}, args...) where T = T.(rrcosfir(args...))
+rcosfir(::Type{T}, args...) where T = T.(rcosfir(args...))
+mseq(::Type{T}, args...) where T = T.(mseq(args...))
+gmseq(::Type{T}, args...) where {T<:Complex} = T.(gmseq(args...))
+hadamard(::Type{T}, args...) where T = T.(hadamard(args...))
 
 """
 $(SIGNATURES)
@@ -429,35 +464,23 @@ end
 function goertzel(x::AbstractVector, f; fs=framerate(x))
   n = length(x)
   m = inHz(f) / (inHz(fs) / n)
-  w1 = 0
-  w2 = 0
   ω₀ = 2π * m / n
   coeff = 2 * cos(ω₀)
+  w1 = w2 = zero(promote_type(typeof(coeff), eltype(x)))
   for j ∈ eachindex(x)
     @inbounds w0 = coeff * w1 - w2 + x[j]
     w2 = w1
     w1 = w0
   end
   w0 = coeff * w1 - w2
-  w0 - cis(-ω₀) * w1
+  complex(_realtype(x))(w0 - cis(-ω₀) * w1)
 end
 
 function goertzel(x::AbstractMatrix, f, n; fs=framerate(x))
-  count = cld(size(x, 1), n)
-  out = Array{ComplexF64}(undef, (count, nchannels(x)))
-  for j ∈ 1:nchannels(x)
-    @inbounds out[:, j] = goertzel(x[:, j], f, n; fs=fs)
-  end
-  signal(out, fs / n)
+  signal(stack(j -> samples(goertzel(x[:, j], f, n; fs=fs)), 1:nchannels(x)), fs / n)
 end
 
-function goertzel(x::AbstractMatrix, f; fs=framerate(x))
-  out = Array{ComplexF64}(undef, nchannels(x))
-  for j ∈ 1:nchannels(x)
-    @inbounds out[j] = goertzel(x[:, j], f; fs=fs)
-  end
-  out
-end
+goertzel(x::AbstractMatrix, f; fs=framerate(x)) = [goertzel(x[:, j], f; fs=fs) for j ∈ 1:nchannels(x)]
 
 """
 $(SIGNATURES)
@@ -470,7 +493,7 @@ function pll(x::AbstractVecOrMat, fc=0.0, bandwidth=1e-3; fs=framerate(x))
   fc = inHz(fc)
   β = √bandwidth
   x̄ = samples(x)
-  y = Array{ComplexF64}(undef, size(x̄))
+  y = similar(x̄, complex(float(eltype(x̄))), size(x̄))
   for k ∈ 1:nchannels(x̄)
     xk = @view x̄[:, k]
     rms = √mean(abs2, xk)
@@ -478,8 +501,9 @@ function pll(x::AbstractVecOrMat, fc=0.0, bandwidth=1e-3; fs=framerate(x))
     ϕ = 0.0
     ω = 0.0
     for j ∈ eachindex(xk)
-      y[j, k] = cis(2π * fc * (j - 1) / fs + ϕ)
-      Δϕ = angle(xk[j] * conj(y[j, k])) * abs(xk[j]) * g
+      v = cis(2π * fc * (j - 1) / fs + ϕ)
+      y[j, k] = v
+      Δϕ = angle(xk[j] * conj(v)) * abs(xk[j]) * g
       ω += bandwidth * Δϕ
       ϕ += β * Δϕ + ω
     end
@@ -487,46 +511,56 @@ function pll(x::AbstractVecOrMat, fc=0.0, bandwidth=1e-3; fs=framerate(x))
   signal(y, fs)
 end
 
-function sfilt(f::AbstractVector{<:Number}, x::AbstractVector)
+function _sfilt(f::AbstractVector{<:Number}, x::AbstractVector)
   x̄ = samples(x)
   signal(conv(f, x̄)[eachindex(x̄)], framerate(x))
 end
 
-sfilt(f, x) = signal(filt(f, samples(x)), framerate(x))
-sfilt(b, a, x) = signal(filt(b, a, samples(x)), framerate(x))
-sfiltfilt(f, x) = signal(filtfilt(f, samples(x)), framerate(x))
-sfiltfilt(b, a, x) = signal(filtfilt(b, a, samples(x)), framerate(x))
-sresample(x, rate) = signal(resample(samples(x), rate; dims=1), rate * framerate(x))
-sresample(x, rate, coef) = signal(resample(samples(x), rate, coef; dims=1), rate * framerate(x))
+_sfilt(f, x) = signal(filt(f, samples(x)), framerate(x))
+_sfilt(b, a, x) = signal(filt(b, a, samples(x)), framerate(x))
+_sfiltfilt(f, x) = signal(filtfilt(f, samples(x)), framerate(x))
+_sfiltfilt(b, a, x) = signal(filtfilt(b, a, samples(x)), framerate(x))
+_sresample(x, rate) = _sresample(x, rate, _realtype(x).(resample_filter(rate)))
+
+# the result type is asserted, since DSP.resample cannot infer it for rational rates
+function _sresample(x, rate, coef)
+  x̄ = samples(x)
+  y = resample(x̄, rate, coef; dims=1)::Array{promote_type(eltype(x̄), eltype(coef)),ndims(x̄)}
+  signal(y, rate * framerate(x))
+end
 
 """
     filt(f, x::SampledSignal)
     filt(b, a, x::SampledSignal)
 
 Same as [`filt`](https://docs.juliadsp.org/stable/filters/#DSP.filt),
-but retains sampling rate information.
+but retains sampling rate information. The signal and the filter are promoted to
+a common type.
 """
-DSP.filt(f::AbstractVector{<:Number}, x::SampledSignal) = sfilt(f, x)
-DSP.filt(b::AbstractVector{<:Number}, a::Union{Number,AbstractVector}, x::SampledSignal) = sfilt(b, a, x)
+DSP.filt(f::AbstractVector{<:Number}, x::SampledSignal) = _sfilt(f, x)
+DSP.filt(b::AbstractVector{<:Number}, a::Union{Number,AbstractVector}, x::SampledSignal) = _sfilt(b, a, x)
 
 """
     filtfilt(f, x::SampledSignal)
     filtfilt(b, a, x::SampledSignal)
 
 Same as [`filtfilt`](https://docs.juliadsp.org/stable/filters/#DSP.Filters.filtfilt),
-but retains sampling rate information.
+but retains sampling rate information. The signal and the filter are promoted to
+a common type.
 """
-DSP.Filters.filtfilt(f::AbstractVector{<:Number}, x::SampledSignal) = sfiltfilt(f, x)
-DSP.Filters.filtfilt(b::AbstractVector{<:Number}, a::AbstractVector{<:Number}, x::SampledSignal) = sfiltfilt(b, a, x)
+DSP.Filters.filtfilt(f::AbstractVector{<:Number}, x::SampledSignal) = _sfiltfilt(f, x)
+DSP.Filters.filtfilt(b::AbstractVector{<:Number}, a::AbstractVector{<:Number}, x::SampledSignal) = _sfiltfilt(b, a, x)
 
 """
     resample(x::SampledSignal, rate[, coef])
 
 Same as [`resample`](https://docs.juliadsp.org/stable/filters/#DSP.Filters.resample),
-but correctly handles sampling rate conversion.
+but correctly handles sampling rate conversion. Without `coef`, the filter has the
+precision of the signal. The signal and a given `coef` are promoted to a common type.
 """
-DSP.Filters.resample(x::SampledSignal, rate::Union{Integer,Rational}) = sresample(x, rate)
-DSP.Filters.resample(x::SampledSignal, rate::Union{Integer,Rational}, coef::Vector) = sresample(x, rate, coef)
+DSP.Filters.resample(x::SampledSignal, rate::Union{Integer,Rational}) = _sresample(x, rate)
+DSP.Filters.resample(x::SampledSignal, rate::Union{Integer,Rational}, coef::Vector) = _sresample(x, rate, coef)
+DSP.Filters.resample(x::SampledSignal, rate::Union{Integer,Rational}, coef::AbstractVector) = _sresample(x, rate, collect(coef))
 
 """
 $(SIGNATURES)
@@ -544,14 +578,10 @@ function mfilter(r, s::AbstractVector)
   end
   f = conj.(reverse(r̄))
   n = length(r) - 1
-  sfilt(f, padded(samerateas(s, s̄), (0, n)))[n+1:end]
+  _sfilt(f, padded(samerateas(s, s̄), (0, n)))[n+1:end]
 end
 
-function mfilter(r, s::AbstractMatrix)
-  mapreduce(hcat, eachcol(s)) do x
-    mfilter(r, x)
-  end
-end
+mfilter(r, s::AbstractMatrix) = _mapchannels(x -> mfilter(r, x), s)
 
 """
     istft(Real, X; nfft, noverlap, window)
@@ -593,7 +623,7 @@ julia> x̂ = istft(Real, X; nfft=64, noverlap=0)
  -0.010592954871694371
 ```
 """
-function istft(::Type{<:Real}, X::AbstractMatrix{Complex{T}}; nfft::Int, noverlap::Int, window::Union{Function,AbstractVector,Nothing}=nothing) where {T<:AbstractFloat}
+function istft(::Type{<:Real}, X::AbstractMatrix{<:Complex}; nfft, noverlap, window=nothing)
   iX = irfft(X, nfft, 1)
   _istft(iX, nfft, noverlap, window)
 end
@@ -632,20 +662,20 @@ julia> x̂ = istft(Complex, X; nfft=64, noverlap=0)
   -0.5294529732365809 + 0.7345044619457455im
 ```
 """
-function istft(::Type{<:Complex}, X::AbstractMatrix{Complex{T}}; nfft::Int, noverlap::Int, window::Union{Function,AbstractVector,Nothing}=nothing) where {T<:AbstractFloat}
+function istft(::Type{<:Complex}, X::AbstractMatrix{<:Complex}; nfft, noverlap, window=nothing)
   iX = ifft(X, 1)
   _istft(iX, nfft, noverlap, window)
 end
 
-function istft(X::AbstractMatrix{Complex{T}}; nfft::Int, noverlap::Int, window::Union{Function,AbstractVector,Nothing}=nothing) where {T<:AbstractFloat}
+function istft(X::AbstractMatrix{<:Complex}; nfft, noverlap, window=nothing)
   istft(Complex, X; nfft=nfft, noverlap=noverlap, window=window)
 end
 
 
-function _istft(iX::AbstractMatrix{T}, nfft::Int, noverlap::Int, window::Union{Function,AbstractVector,Nothing}=nothing) where {T}
+function _istft(iX::AbstractMatrix{T}, nfft, noverlap, window) where {T}
   # H. Zhivomirov, TEM Journal, Vol. 8, No. 1, pp. 56-64, 2019.
-  (window === nothing) && (window = rect)
-  win, norm2 = Periodograms.compute_window(window, nfft)
+  win, norm2 = Periodograms.compute_window(something(window, rect), nfft)
+  win = real(T).(win)
   nstep = nfft - noverlap
   nseg = size(iX, 2)
   outputlength = nfft + (nseg-1) * nstep
@@ -659,7 +689,7 @@ function _istft(iX::AbstractMatrix{T}, nfft::Int, noverlap::Int, window::Union{F
   trimlength = nfft % 2 == 0 ? outputlength - nfft : outputlength - nfft + 1
   (sum(@view(normw[1+nfft÷2:end-nfft÷2]) .> 1e-10) != trimlength) && (
     @warn "NOLA condition failed, STFT may not be invertible")
-  x .*= nstep/norm2
+  x .*= real(T)(nstep/norm2)
 end
 
 """
@@ -669,12 +699,12 @@ Spectral whitening of input signal `x` in the frequency domain. The parameters `
 Refer to `DSP.Periodograms.spectrogram` for description of the parameters. `γ` is a
 scaling or degree-of-flattening factor. The algorithm is based on Lee 1986.
 """
-function whiten(x::AbstractVector; nfft::Int, noverlap::Int, window::Union{Function,AbstractVector,Nothing}=nothing, γ=1)
+function whiten(x::AbstractVector; nfft, noverlap, window=nothing, γ=1)
   # M. W. Lee, Open-File Report 86-108, 1986.
   xstft = stft(x, nfft, noverlap; window=window)
   mag = abs.(xstft)
   logmag = log.(mag .+ eps(eltype(mag)))
-  logmag .-= γ * mean(logmag; dims=2)
+  logmag .-= eltype(logmag)(γ) * mean(logmag; dims=2)
   outputtype = isreal(x) ? Real : Complex
   istft(outputtype, exp.(logmag) .* exp.(im .* angle.(xstft)); nfft=nfft, noverlap=noverlap, window=window)
 end
@@ -730,14 +760,14 @@ SampledSignal @ 10.0 Hz, 5-element Vector{Float64}:
 """
 function delay!(x, n::Integer)
   for j ∈ axes(x, 2)
-    shift!(view(x, :, j), n)
+    _shift!(view(x, :, j), n)
   end
   x
 end
 
 function delay!(x, v::Real)
   if isnan(v)
-    x .= nanvalue(eltype(x))
+    x .= _nanvalue(eltype(x))
     return x
   end
   if abs(v) > size(x, 1) + SINC_HALFWIDTH
@@ -746,12 +776,12 @@ function delay!(x, v::Real)
   end
   vi = floor(Int, v)
   v == vi && return delay!(x, vi)
-  w = sincweights(real(float(eltype(x))), 1 - (v - vi))
+  w = _sincweights(real(float(eltype(x))), 1 - (v - vi))
   for j ∈ axes(x, 2)
     c = view(x, :, j)
     p = padded(copy(samples(c)))
     for i ∈ eachindex(c)
-      c[i] = sincsum(p, i - vi - 1, w, 1)
+      c[i] = _sincsum(p, i - vi - 1, w, 1)
     end
   end
   x
@@ -767,7 +797,7 @@ See [`delay!`](@ref) for details.
 """
 delay(x, v) = delay!(copy(x), v)
 
-function shift!(x, n)
+function _shift!(x, n)
   if n > length(x) || n < -length(x)
     x .= 0
   elseif n > 0
@@ -782,6 +812,27 @@ function shift!(x, n)
     x[end+n+1:end] .= 0
   end
   x
+end
+
+# golden-section minimization of a unimodal function over [a, b]
+function _minimize(f, a, b; tol=1e-4)
+  φ = (√5 - 1) / 2
+  c = b - φ * (b - a)
+  d = a + φ * (b - a)
+  fc = f(c)
+  fd = f(d)
+  while b - a > tol
+    if fc < fd
+      b, d, fd = d, c, fc
+      c = b - φ * (b - a)
+      fc = f(c)
+    else
+      a, c, fc = c, d, fd
+      d = a + φ * (b - a)
+      fd = f(d)
+    end
+  end
+  (a + b) / 2
 end
 
 """
@@ -819,80 +870,151 @@ julia> findsignal(x, y, 3; mfo=true)
 (time = [0.000775, 0.001545, 0.003124], amplitude = [...], mfo=[...])
 ```
 """
-# golden-section minimization of a unimodal function over [a, b]
-function _minimize(f, a, b; tol=1e-4)
-  φ = (√5 - 1) / 2
-  c = b - φ * (b - a)
-  d = a + φ * (b - a)
-  fc = f(c)
-  fd = f(d)
-  while b - a > tol
-    if fc < fd
-      b, d, fd = d, c, fc
-      c = b - φ * (b - a)
-      fc = f(c)
-    else
-      a, c, fc = c, d, fd
-      d = a + φ * (b - a)
-      fd = f(d)
-    end
-  end
-  (a + b) / 2
-end
-
 function findsignal(r, s, n=1; prominence=0.0, finetune=2, mingap=1, mfo=false)
-  # coarse arrival time estimation
-  r = analytic(r)
-  s = analytic(s)
-  m = mfilter(r, s)
-  m ./= (std(r) * length(r))
+  r̃ = analytic(r)
+  s̃ = analytic(s)
+  m = mfilter(r̃, s̃)
+  m ./= (std(r̃) * length(r̃))
   T = eltype(m)
   m̄ = abs.(samples(m))
-  p = argmaxima(m̄, mingap)
-  prominence > 0 && peakproms!(p, m̄; min=prominence*maximum(m̄))
-  if length(p) > length(s)/10
-    return (time=Float64[], amplitude=T[], mfo=mfo ? m : empty(m))
-  end
-  h = m̄[p]
-  ndx = partialsortperm(h, 1:min(n,length(h)); rev=true)
-  p = p[ndx]
+  p = prominence > 0 ? peaks(m̄; mingap, prominence=prominence*maximum(m̄)) : peaks(m̄; mingap)
+  mf = mfo ? m : empty(m)
+  length(p) > length(s̃)/10 && return (time=Float64[], amplitude=T[], mfo=mf)
+  p = p[partialsortperm(m̄[p], 1:min(n, length(p)); rev=true)]
   if finetune == 0
-    t = time(Float64.(p), s)
-    ndx = sortperm(t)
-    return (time=t[ndx], amplitude=samples(m[p[ndx]]), mfo=mfo ? m : empty(m))
+    t = time(Float64.(p), s̃)
+    a = collect(samples(m)[p])
+  else
+    pp, â = _finetune(samples(r̃), samples(s̃), p, finetune)
+    t = time(pp, s̃)
+    a = T.(â)
   end
-  # iterative fine arrival time estimation
-  i::Int = minimum(p)
-  N::Int = maximum(p) - i + length(r) + 2 * finetune
-  N = nextfastfft(N)
-  i = max(1, i - finetune)
-  X = fft(vcat(samples(r), zeros(N-length(r))))
-  S = fft(vcat(samples(s[i:min(i+N-1,end)]), zeros(max(i+N-1-length(s),0))))
-  ii, a = let P=length(p), f=fftfreq(N)
-    # variable projection: for fixed fractional delays, the optimal amplitudes
-    # are given by a linear least-squares solve, so we only need to search over
-    # the delays (each bracketed within ±finetune samples of its coarse peak)
-    ii = Float64.(p .- i)
-    B = Matrix{ComplexF64}(undef, N, P)
-    for k ∈ 1:P
-      @views B[:,k] .= X .* cis.(-2π .* ii[k] .* f)
-    end
-    cost = () -> (a = B \ S; sum(abs2, B * a .- S))
-    for _ ∈ 1:3
-      for k ∈ 1:P
-        ii[k] = _minimize(ii[k] - finetune, ii[k] + finetune; tol=1e-3) do v
-          @views B[:,k] .= X .* cis.(-2π .* v .* f)
-          cost()
-        end
-        @views B[:,k] .= X .* cis.(-2π .* ii[k] .* f)
-      end
-    end
-    (ii, B \ S)
-  end
-  pp = ii .+ i
-  t = time(pp, s)
   ndx = sortperm(t)
-  (time=t[ndx], amplitude=a[ndx], mfo=mfo ? m : empty(m))
+  (time=t[ndx], amplitude=a[ndx], mfo=mf)
+end
+
+"""
+    peaks(x[, n]; mingap=1, prominence=0, minheight=-Inf)
+
+Finds the peaks (local maxima) of a real signal `x`, and returns their indices in
+ascending order. If `n` is given, only the `n` highest peaks are returned.
+
+A sample is a peak if it is larger than all samples within `mingap` samples
+before it, and no smaller than all samples within `mingap` samples after it. A
+flat-topped peak is reported at its first sample, and of two equal peaks closer
+than `mingap`, the first is reported. The first and the last sample of the signal
+are never peaks, and a peak has no `NaN` within `mingap` samples of it.
+
+Peaks lower than `minheight`, or with a prominence of less than `prominence`,
+are left out. The prominence of a peak is its height above the higher of the
+lowest points that separate it from a higher sample on either side, or from the
+end of the signal if there is no higher sample on that side.
+
+Troughs are the peaks of `-x`, and the peaks in the magnitude of a complex signal
+are the peaks of `abs.(x)`.
+
+# Examples:
+```julia-repl
+julia> x = [0, 2, 0, 5, 1, 3, 0];
+
+julia> peaks(x)
+3-element Vector{Int64}:
+ 2
+ 4
+ 6
+
+julia> peaks(x, 2)
+2-element Vector{Int64}:
+ 4
+ 6
+
+julia> peaks(x; prominence=2.5)
+1-element Vector{Int64}:
+ 4
+
+julia> peaks(x; mingap=2)
+1-element Vector{Int64}:
+ 4
+```
+"""
+function peaks(x::AbstractVector{<:Real}; mingap=1, prominence=0, minheight=-Inf)
+  x̄ = samples(x)
+  p = _maxima(x̄, mingap)
+  filter!(i -> x̄[i] ≥ minheight, p)
+  prominence > 0 && filter!(i -> _prominence(x̄, i) ≥ prominence, p)
+  p
+end
+
+function peaks(x::AbstractVector{<:Real}, n::Integer; kwargs...)
+  x̄ = samples(x)
+  p = peaks(x̄; kwargs...)
+  sort!(p[partialsortperm(x̄[p], 1:min(n, length(p)); rev=true)])
+end
+
+function _maxima(x, mingap)
+  p = Int[]
+  i = firstindex(x) + 1
+  while i < lastindex(x)
+    if x[i-1] < x[i]
+      e = i
+      while e < lastindex(x) && x[e+1] == x[i]
+        e += 1
+      end
+      e < lastindex(x) && x[e+1] < x[i] && _highest(x, i, mingap) && push!(p, i)
+      i = e + 1
+    else
+      i += 1
+    end
+  end
+  p
+end
+
+function _highest(x, i, mingap)
+  for j ∈ max(firstindex(x), i - mingap):i-1
+    x[j] < x[i] || return false
+  end
+  for j ∈ i+1:min(lastindex(x), i + mingap)
+    x[j] ≤ x[i] || return false
+  end
+  true
+end
+
+_prominence(x, i) = x[i] - max(_base(x, i, -1), _base(x, i, 1))
+
+# lowest value from sample `i` up to the nearest higher sample in direction `d`
+function _base(x, i, d)
+  b = x[i]
+  j = i + d
+  while checkbounds(Bool, x, j) && x[j] ≤ x[i]
+    b = min(b, x[j])
+    j += d
+  end
+  b
+end
+
+# Refines coarse arrival indices `p` of `r` in `s` to fractional indices, each
+#  within ±`finetune` samples, and estimates the amplitudes. For fixed delays,
+#  the optimal amplitudes are given by a linear least-squares solve (variable
+#  projection), so the search is only over the delays.
+function _finetune(r, s, p, finetune)
+  i = max(1, minimum(p) - finetune)
+  N = nextfastfft(maximum(p) - minimum(p) + length(r) + 2 * finetune)
+  X = fft(vcat(ComplexF64.(r), zeros(ComplexF64, N - length(r))))
+  S = fft(vcat(ComplexF64.(s[i:min(i+N-1, end)]), zeros(ComplexF64, max(i + N - 1 - length(s), 0))))
+  f = fftfreq(N)
+  ii = Float64.(p .- i)
+  B = Matrix{ComplexF64}(undef, N, length(p))
+  for k ∈ eachindex(ii)
+    @views B[:,k] .= X .* cis.(-2π .* ii[k] .* f)
+  end
+  for _ ∈ 1:3, k ∈ eachindex(ii)
+    ii[k] = _minimize(ii[k] - finetune, ii[k] + finetune; tol=1e-3) do v
+      @views B[:,k] .= X .* cis.(-2π .* v .* f)
+      sum(abs2, B * (B \ S) .- S)
+    end
+    @views B[:,k] .= X .* cis.(-2π .* ii[k] .* f)
+  end
+  ii .+ i, B \ S
 end
 
 """
@@ -919,7 +1041,7 @@ function compose(r, t, a; duration=duration(r)+maximum(t), fs=framerate(r))
     x1 .*= a1
     x .+= x1
   end
-  signal(isanalytic(r) ? x : √2 * real(x), fs)
+  signal(isanalytic(r) ? x : _sqrt2(x) * real(x), fs)
 end
 
 """
@@ -1010,13 +1132,13 @@ julia> X = dzt(x, 64)
   :
 ```
 """
-function dzt(x::AbstractVector, L::Int, K::Int)
+function dzt(x::AbstractVector, L::Integer, K::Integer)
   length(x) == L * K || throw(ArgumentError("Length of x must be L * K"))
-  X = complex.(collect(transpose(reshape(x, L, K)))) ./ sqrt(K)
+  X = complex.(collect(transpose(reshape(x, L, K)))) ./ sqrt(_realtype(x)(K))
   fft!(X, 1)
 end
 
-function dzt(x::AbstractVector, L::Int)
+function dzt(x::AbstractVector, L::Integer)
   length(x) % L == 0 || throw(ArgumentError("Length of x must be a multiple of L"))
   dzt(x, L, length(x) ÷ L)
 end

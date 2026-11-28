@@ -25,7 +25,7 @@ function cw(freq, duration, fs; phase=0.0, window=nothing)
     t = (0:1/inHz(fs):inseconds(duration))[1:end-1]
     x = cis.(2π*inHz(freq).*t .+ phase)
     if window != nothing
-      x .*= getwindow(window, length(t))
+      x .*= _getwindow(window, length(t))
     end
     signal(x, fs)
 end
@@ -67,14 +67,33 @@ function chirp(freq1, freq2, duration, fs=2.0; shape=:linear, phase=0.0, window=
     throw(ArgumentError("Unknown chirp shape: $shape"))
   end
   if window !== nothing
-    x .*= getwindow(window, length(t))
+    x .*= _getwindow(window, length(t))
   end
     signal(x, fs)
 end
 
+"""
+    cw(T, freq, duration, fs; phase=0.0, window=nothing)
+    chirp(T, freq1, freq2, duration, fs=2.0; shape=:linear, phase=0.0, window=nothing)
+
+Generates a signal with samples of type `T`. A complex type (e.g. `ComplexF32`)
+gives the same signal as without `T`, in that precision. A real type (e.g.
+`Float32`) gives its real part, which is a signal of unit amplitude. Due to
+the scaling convention of [`analytic`](@ref), the analytic representation of the
+real signal is the complex signal divided by √2.
+
+# Examples:
+```julia-repl
+julia> x = cw(ComplexF32, 5kHz, 200ms, 44.1kHz)
+julia> x = chirp(Float32, 5kHz, 7kHz, 100ms, 44.1kHz)
+```
+"""
+cw(::Type{T}, args...; kwargs...) where T = _astype(T, cw(args...; kwargs...))
+chirp(::Type{T}, args...; kwargs...) where T = _astype(T, chirp(args...; kwargs...))
+
 ### utility functions
 
-function getwindow(window, n)
+function _getwindow(window, n)
   window === nothing && return ones(n)
   window isa Tuple && return window[1](n, window[2])
   window(n)

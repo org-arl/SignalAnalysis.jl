@@ -7,7 +7,7 @@ export padded, toframe, domain
 export partition, samerateas
 
 struct SamplingInfo
-  fs::Float32
+  fs::Float64
 end
 
 Base.keys(x::SamplingInfo) = fieldnames(typeof(x))
@@ -24,13 +24,19 @@ const SINC_HALFWIDTH = (SINC_LENGTH - 1) / 2
 const SINC_OFFSETS = -floor(Int, SINC_HALFWIDTH):floor(Int, SINC_HALFWIDTH)+1
 const SINC_NTAPS = length(SINC_OFFSETS)
 
+# The methods on `AbstractArray` are deliberate type piracy on SignalBase, which
+#  this package treats as its own API. They let any array be used as a signal,
+#  with one channel per column and a sampling rate of 1.
 SignalBase.nframes(x::AbstractArray) = size(x, 1)
 SignalBase.framerate(x::SampledSignal) = x.fs
 SignalBase.framerate(x::AbstractArray) = 1.0
 SignalBase.nchannels(x::AbstractArray) = size(x, 2)
 SignalBase.sampletype(x::AbstractArray) = eltype(x)
 
-function Base.show(io::IO, mime::MIME"text/plain", s::SampledSignal{T}) where T
+Base.show(io::IO, mime::MIME"text/plain", s::SampledSignal) = _show(io, mime, s)
+Base.show(io::IO, mime::MIME"text/plain", s::MetaArray{<:AbstractRange,SamplingInfo}) = _show(io, mime, s)
+
+function _show(io, mime, s::SampledSignal)
   print(io, "SampledSignal @ ", framerate(s), " Hz, ")
   show(io, mime, samples(s))
 end
@@ -39,7 +45,7 @@ end
 $(SIGNATURES)
 Returns the domain of the signal.
 """
-domain(x) = (0:nframes(x)-1) ./ Float64(framerate(x))
+domain(x) = (0:nframes(x)-1) ./ framerate(x)
 
 """
     time(i, x::SampledSignal)
@@ -47,8 +53,8 @@ domain(x) = (0:nframes(x)-1) ./ Float64(framerate(x))
 Gets the time of the `i`th sample in the signal. The index `i` can be a range
 or an array of indices.
 """
-Base.time(i::Real, x::SampledSignal) = (i - 1) / Float64(framerate(x))
-Base.time(i::AbstractArray{<:Real}, x::SampledSignal) = (i .- 1) ./ Float64(framerate(x))
+Base.time(i::Real, x::SampledSignal) = (i - 1) / framerate(x)
+Base.time(i::AbstractArray{<:Real}, x::SampledSignal) = (i .- 1) ./ framerate(x)
 
 """
     (s::SampledSignal)(t)
@@ -101,23 +107,23 @@ julia> y(0.1, 2)
 5.0
 ```
 """
-(s::SampledSignal)(t::TimeLike) = sincinterp(getfield(s, :data), fractionalindex(t, s))
+(s::SampledSignal)(t::TimeLike) = _sincinterp(getfield(s, :data), _fractionalindex(t, s))
 
 function (s::SampledSignal)(t::TimeLike, ch::Integer)
   data = getfield(s, :data)
   Base.checkindex(Bool, axes(data, 2), ch) || throw(BoundsError(s, (t, ch)))
-  sincinterp(data, fractionalindex(t, s), ch)
+  _sincinterp(data, _fractionalindex(t, s), ch)
 end
 
 function (s::SampledSignal)(t::AbstractVector)
   data = getfield(s, :data)
-  sincinterp(data, fractionalindex.(t, Ref(s)))
+  _sincinterp(data, _fractionalindex.(t, Ref(s)))
 end
 
 function (s::SampledSignal)(t::AbstractVector, ch::Integer)
   data = getfield(s, :data)
   Base.checkindex(Bool, axes(data, 2), ch) || throw(BoundsError(s, (t, ch)))
-  [sincinterp(data, fractionalindex(τ, s), ch) for τ ∈ t]
+  [_sincinterp(data, _fractionalindex(τ, s), ch) for τ ∈ t]
 end
 
 """
@@ -143,32 +149,32 @@ Loads a signal from a WAV file.
 function signal(filename::AbstractString; start=1, nsamples=missing)
   ext = Base.get_extension(@__MODULE__, :WAVExt)
   ext === nothing && error("Loading signals from WAV files requires the WAV package to be loaded; run `using WAV` first")
-  ext.loadsignal(filename; start, nsamples)
+  ext._loadsignal(filename; start, nsamples)
 end
 
 """
 $(TYPEDSIGNATURES)
 Creates an empty signal of length `n` samples, and frame rate `fs`.
 """
-signal(n::Int, fs) = signal(Array{Float64}(undef, n), fs)
+signal(n::Integer, fs) = signal(Array{Float64}(undef, n), fs)
 
 """
 $(TYPEDSIGNATURES)
 Creates an empty signal of length `n` samples, `ch` channels, and frame rate `fs`.
 """
-signal(n::Int, ch::Int, fs) = signal(Array{Float64}(undef, n, ch), fs)
+signal(n::Integer, ch::Integer, fs) = signal(Array{Float64}(undef, n, ch), fs)
 
 """
 $(TYPEDSIGNATURES)
 Creates an empty signal of type `T`, length `n` samples, and frame rate `fs`.
 """
-signal(T::Type, n::Int, fs) = signal(Array{T}(undef, n), fs)
+signal(T::Type, n::Integer, fs) = signal(Array{T}(undef, n), fs)
 
 """
 $(TYPEDSIGNATURES)
 Creates an empty signal of type `T`, length `n` samples, `ch` channels, and frame rate `fs`.
 """
-signal(T::Type, n::Int, ch::Int, fs) = signal(Array{T}(undef, n, ch), fs)
+signal(T::Type, n::Integer, ch::Integer, fs) = signal(Array{T}(undef, n, ch), fs)
 
 """
 $(TYPEDSIGNATURES)
@@ -210,8 +216,8 @@ $(SIGNATURES)
 Converts a signal to analytic representation. The conversion preserves energy,
 i.e., to convert back to a real signal while conserving energy, multiply by √2.
 """
-analytic(s::SampledSignal) = isanalytic(s) ? s : signal(hilbert(s)/√2.0, framerate(s))
-analytic(s) = isanalytic(s) ? s : hilbert(s)/√2.0
+analytic(s::SampledSignal) = isanalytic(s) ? s : signal(_analytic(s), framerate(s))
+analytic(s) = isanalytic(s) ? s : _analytic(s)
 
 """
 $(SIGNATURES)
@@ -437,6 +443,11 @@ toframe(t, fs) = 1 .+ round.(Int, inseconds.(t) .* inHz(fs))
 toframe(t::Tuple{Any,Any}, s::SampledSignal) = UnitRange((1 .+ round.(Int, inseconds.(t) .* framerate(s)))...)
 toframe(t::Tuple{Any,Any}, fs) = UnitRange((1 .+ round.(Int, inseconds.(t) .* inHz(fs)))...)
 
+# These methods are deliberate type piracy on `Base.Colon` with Unitful types, to
+#  support the `x[1:10ms]` notation. Unitful throws a `DimensionError` for every
+#  two-argument unit range, so they replace no working behavior, and ranges with an
+#  explicit step are untouched.
+
 """
     (:)(start::Unitful.Time, stop::Unitful.Time)
     (:)(start::Unitful.Frequency, stop::Unitful.Frequency)
@@ -528,29 +539,40 @@ samerateas(x, y) = signal(samples(y), framerate(x))
 
 ### helpers
 
-fractionalindex(t, s) = firstindex(s, 1) + Float64(inseconds(t)) * Float64(framerate(s))
-
-sincinterp(data::AbstractVector, pos::Real) = sincinterp(data, pos, 1)
-sincinterp(data::AbstractMatrix, pos::Real) = [sincinterp(data, pos, j) for j ∈ axes(data, 2)]
-sincinterp(data::AbstractVector, pos::AbstractVector) = [sincinterp(data, p, 1) for p ∈ pos]
-
-function sincinterp(data::AbstractMatrix, pos::AbstractVector)
-  [sincinterp(data, p, j) for p ∈ pos, j ∈ axes(data, 2)]
+function _analytic(s)
+  h = hilbert(s)
+  h ./ _sqrt2(h)
 end
 
-function sincinterp(data, pos::Real, ch)
+_sqrt2(x) = sqrt(_realtype(x)(2))
+_realtype(x) = float(real(eltype(x)))
+_astype(::Type{T}, x) where {T<:Complex} = samerateas(x, T.(samples(x)))
+_astype(::Type{T}, x) where {T<:Real} = samerateas(x, T.(real.(samples(x))))
+_carrier(T, f, s) = Complex{T}.(cis.(2π * inHz(f) * domain(s)))
+
+_fractionalindex(t, s) = firstindex(s, 1) + Float64(inseconds(t)) * framerate(s)
+
+_sincinterp(data::AbstractVector, pos::Real) = _sincinterp(data, pos, 1)
+_sincinterp(data::AbstractMatrix, pos::Real) = [_sincinterp(data, pos, j) for j ∈ axes(data, 2)]
+_sincinterp(data::AbstractVector, pos::AbstractVector) = [_sincinterp(data, p, 1) for p ∈ pos]
+
+function _sincinterp(data::AbstractMatrix, pos::AbstractVector)
+  [_sincinterp(data, p, j) for p ∈ pos, j ∈ axes(data, 2)]
+end
+
+function _sincinterp(data, pos::Real, ch)
   T = float(eltype(data))
-  isnan(pos) && return nanvalue(T)
+  isnan(pos) && return _nanvalue(T)
   isinf(pos) && return T(padded(data)[pos > 0 ? typemax(Int) ÷ 2 : typemin(Int) ÷ 2, ch])
   k₀ = floor(Int, pos)
-  sincsum(padded(data), k₀, sincweights(real(T), pos - k₀), ch)
+  _sincsum(padded(data), k₀, _sincweights(real(T), pos - k₀), ch)
 end
 
-nanvalue(::Type{T}) where {T<:Complex} = T(NaN, NaN)
-nanvalue(::Type{T}) where {T} = T(NaN)
+_nanvalue(::Type{T}) where {T<:Complex} = T(NaN, NaN)
+_nanvalue(::Type{T}) where {T} = T(NaN)
 
-# value at fractional index k₀ + d, where `w = sincweights(R, d)`
-function sincsum(p, k₀, w, ch)
+# value at fractional index k₀ + d, where `w = _sincweights(R, d)`
+function _sincsum(p, k₀, w, ch)
   acc = zero(float(eltype(p)))
   for (m, n) ∈ enumerate(SINC_OFFSETS)
     acc += w[m] * p[k₀ + n, ch]
@@ -558,17 +580,17 @@ function sincsum(p, k₀, w, ch)
   acc
 end
 
-function sincweights(R, d)
+function _sincweights(R, d)
   β = π * SINC_α
-  I₀β = besseli0(β)
+  I₀β = _besseli0(β)
   ntuple(Val(SINC_NTAPS)) do m
     x = d - SINC_OFFSETS[m]
     r = x / SINC_HALFWIDTH
-    R(abs(r) < 1 ? sinc(x) * besseli0(β * √(1 - r^2)) / I₀β : 0.0)
+    R(abs(r) < 1 ? sinc(x) * _besseli0(β * √(1 - r^2)) / I₀β : 0.0)
   end
 end
 
-function besseli0(x)
+function _besseli0(x)
   term = acc = one(x)
   k = 0
   while term > eps(acc)
