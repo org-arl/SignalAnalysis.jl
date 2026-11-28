@@ -21,7 +21,8 @@ makedocs(
       "array.md",
       "rand.md",
       "plot.md",
-      "iplot.md"
+      "iplot.md",
+      "performance.md"
     ]
   ]
 )

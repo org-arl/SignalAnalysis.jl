@@ -57,8 +57,8 @@ Base.time(i::Real, x::SampledSignal) = (i - 1) / framerate(x)
 Base.time(i::AbstractArray{<:Real}, x::SampledSignal) = (i .- 1) ./ framerate(x)
 
 """
-    (s::SampledSignal)(t)
-    (s::SampledSignal)(t, ch)
+    (s::SampledSignal)(t; threads=nothing)
+    (s::SampledSignal)(t, ch; threads=nothing)
 
 Evaluate signal `s` at time `t`, treating it as a continuous-time signal. The
 time `t` is in seconds, or may be given with time units (e.g. `1.5ms`). Time 0
@@ -80,7 +80,10 @@ For a single-channel signal, `s(t)` returns a single value. For a multichannel
 signal, it returns a vector with one value per channel, and `s(t, ch)` returns
 the value of channel `ch`. If `t` is a vector of times, the result is a vector
 (for a single-channel signal, or when `ch` is given), or a matrix with one row
-per time and one column per channel.
+per time and one column per channel. By default, a vector of times is
+evaluated on several threads when it is long enough to benefit. Set
+`threads=false` to stay on the calling thread, or `threads=true` to use threads
+whatever the number of times.
 
 Time ranges such as `1ms:2ms` are for slicing signals (`s[1ms:2ms]`), and are
 not accepted here. Slicing rounds the start time to the nearest sample, so
@@ -115,15 +118,14 @@ function (s::SampledSignal)(t::TimeLike, ch::Integer)
   _sincinterp(data, _fractionalindex(t, s), ch)
 end
 
-function (s::SampledSignal)(t::AbstractVector)
-  data = getfield(s, :data)
-  _sincinterp(data, _fractionalindex.(t, Ref(s)))
+function (s::SampledSignal)(t::AbstractVector; threads=nothing)
+  _sincinterp(getfield(s, :data), s, t, threads)
 end
 
-function (s::SampledSignal)(t::AbstractVector, ch::Integer)
+function (s::SampledSignal)(t::AbstractVector, ch::Integer; threads=nothing)
   data = getfield(s, :data)
   Base.checkindex(Bool, axes(data, 2), ch) || throw(BoundsError(s, (t, ch)))
-  [_sincinterp(data, _fractionalindex(τ, s), ch) for τ ∈ t]
+  _sincinterp(data, s, t, ch, threads)
 end
 
 """
@@ -215,9 +217,13 @@ signal(f::Function, T, fs) = signal(f, 0, T, fs)
 $(SIGNATURES)
 Converts a signal to analytic representation. The conversion preserves energy,
 i.e., to convert back to a real signal while conserving energy, multiply by √2.
+
+For a multichannel signal, the channels are by default processed on several
+threads when the job is large enough to benefit. Set `threads=false` to stay on
+the calling thread, or `threads=true` to use threads whatever the size of the job.
 """
-analytic(s::SampledSignal) = isanalytic(s) ? s : signal(_analytic(s), framerate(s))
-analytic(s) = isanalytic(s) ? s : _analytic(s)
+analytic(s::SampledSignal; threads=nothing) = isanalytic(s) ? s : signal(_analytic(s, threads), framerate(s))
+analytic(s; threads=nothing) = isanalytic(s) ? s : _analytic(s, threads)
 
 """
 $(SIGNATURES)
@@ -539,25 +545,97 @@ samerateas(x, y) = signal(samples(y), framerate(x))
 
 ### helpers
 
-function _analytic(s)
-  h = hilbert(s)
+function _analytic(s, threads)
+  x = samples(s)
+  _isgpu(x) && return _fftanalytic(x)
+  h = x isa AbstractMatrix && _usethreads(threads, 10 * length(x)) ? stack(_tmap(hilbert, eachcol(x))) : hilbert(x)
   h ./ _sqrt2(h)
 end
+
+# The GPUArraysCore extension adds a method for GPU arrays. Functions that would
+#  otherwise move the data of a GPU array to the CPU use it to choose a method
+#  that keeps the computation on the GPU.
+_isgpu(x) = false
+
+_todevice(ref, x) = _isgpu(ref) ? copyto!(similar(ref, eltype(x), size(x)), x) : x
+_cpu(x) = _isgpu(x) ? Array(x) : x
+
+function _fftanalytic(x)
+  n = size(x, 1)
+  h = zeros(_realtype(x), n)
+  h[1] = 1
+  h[2:(n+1)÷2] .= 2
+  iseven(n) && (h[n÷2+1] = 1)
+  ifft(fft(complex.(x), 1) .* _todevice(x, h), 1) ./ _sqrt2(x)
+end
+
+# samples `r` of the convolution of `h` with each column of `x`
+function _fftconv(h, x, r)
+  n = nextfastfft(size(x, 1) + length(h) - 1)
+  T = float(promote_type(eltype(h), eltype(x)))
+  p = fill!(similar(x, T, n, Base.tail(size(x))...), 0)
+  copyto!(_rows(p, axes(x, 1)), x)
+  q = fill!(similar(x, T, n), 0)
+  copyto!(_rows(q, eachindex(h)), h)
+  T <: Real && return copy(_rows(irfft(rfft(p, 1) .* rfft(q), n, 1), r))
+  copy(_rows(ifft(fft(p, 1) .* fft(q), 1), r))
+end
+
+_rows(x::AbstractVector, r) = view(x, r)
+_rows(x::AbstractMatrix, r) = view(x, r, :)
 
 _sqrt2(x) = sqrt(_realtype(x)(2))
 _realtype(x) = float(real(eltype(x)))
 _astype(::Type{T}, x) where {T<:Complex} = samerateas(x, T.(samples(x)))
 _astype(::Type{T}, x) where {T<:Real} = samerateas(x, T.(real.(samples(x))))
-_carrier(T, f, s) = Complex{T}.(cis.(2π * inHz(f) * domain(s)))
+_carrier(T, f, s) = _todevice(samples(s), Complex{T}.(cis.(2π * inHz(f) * domain(s))))
+
+# estimated time in nanoseconds to interpolate one value
+const SINC_TIME = 700
+
+# estimated single-thread time in nanoseconds above which threads repay their startup cost
+const MIN_THREADED_TIME = 300_000
+
+_usethreads(threads::Bool, time) = threads && Threads.nthreads() > 1
+_usethreads(::Nothing, time) = Threads.nthreads() > 1 && time > MIN_THREADED_TIME
+
+_chunks(r, n) = collect(Iterators.partition(r, max(1, cld(length(r), n))))
+
+function _foreach(f, itr, threaded)
+  if threaded
+    Threads.@threads for i ∈ itr
+      f(i)
+    end
+  else
+    foreach(f, itr)
+  end
+end
 
 _fractionalindex(t, s) = firstindex(s, 1) + Float64(inseconds(t)) * framerate(s)
 
 _sincinterp(data::AbstractVector, pos::Real) = _sincinterp(data, pos, 1)
 _sincinterp(data::AbstractMatrix, pos::Real) = [_sincinterp(data, pos, j) for j ∈ axes(data, 2)]
-_sincinterp(data::AbstractVector, pos::AbstractVector) = [_sincinterp(data, p, 1) for p ∈ pos]
+_sincinterp(data::AbstractVector, s, t::AbstractVector, threads) = _sincinterp(data, s, t, 1, threads)
 
-function _sincinterp(data::AbstractMatrix, pos::AbstractVector)
-  [_sincinterp(data, p, j) for p ∈ pos, j ∈ axes(data, 2)]
+function _sincinterp(data, s, t::AbstractVector, ch, threads)
+  Base.require_one_based_indexing(t)
+  y = Vector{float(eltype(data))}(undef, length(t))
+  threaded = _usethreads(threads, SINC_TIME * length(y))
+  _foreach(i -> y[i] = _sincinterp(data, _fractionalindex(t[i], s), ch), eachindex(t), threaded)
+  y
+end
+
+function _sincinterp(data::AbstractMatrix, s, t::AbstractVector, threads)
+  Base.require_one_based_indexing(t)
+  y = Matrix{float(eltype(data))}(undef, length(t), size(data, 2))
+  threaded = _usethreads(threads, SINC_TIME * length(y))
+  _foreach(eachindex(t), threaded) do i
+    pos = _fractionalindex(t[i], s)
+    for (k, j) ∈ enumerate(axes(data, 2))
+      y[i, k] = _sincinterp(data, pos, j)
+    end
+  end
+  y
 end
 
 function _sincinterp(data, pos::Real, ch)

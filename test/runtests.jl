@@ -4,6 +4,7 @@ using WAV
 using SignalAnalysis
 using StableRNGs
 using Aqua
+using JLArrays
 
 # used by core tests for repeatable results
 rng = StableRNG(0)
@@ -41,6 +42,14 @@ end
 
 @testset "tfa" begin
   test_tfa()
+end
+
+@testset "threads" begin
+  test_threads()
+end
+
+@testset "gpu" begin
+  test_gpu()
 end
 
 @testset "precision" begin

@@ -133,13 +133,14 @@ based on Lyons 2011 (3rd ed) real-time DC removal filter in Fig. 13-62(d).
 See also: [`removedc`](@ref)
 """
 function removedc!(s; α=0.95)
-  for k = 1:size(s,2)
-    for j = 2:size(s,1)
-      s[j,k] += α*s[j-1,k]
+  x = samples(s)
+  for k = 1:size(x,2)
+    for j = 2:size(x,1)
+      x[j,k] += α*x[j-1,k]
     end
-    s[2:end,k] .+= -s[1:end-1,k]
+    x[2:end,k] .+= -x[1:end-1,k]
   end
-  s .*= _realtype(s)(sqrt(α))
+  x .*= _realtype(x)(sqrt(α))
   return s
 end
 
@@ -198,8 +199,12 @@ Converts baseband signal with `sps` symbols per passband sample to a real
 passband signal centered around carrier frequency `fc`. The default `pulseshape`
 has the precision of the signal. The signal and a given `pulseshape` are promoted
 to a common type.
+
+For a multichannel signal, the channels are by default processed on several
+threads when the job is large enough to benefit. Set `threads=false` to stay on
+the calling thread, or `threads=true` to use threads whatever the size of the job.
 """
-function upconvert(s::AbstractVector, sps, fc, pulseshape=rrcosfir(_realtype(s), 0.25, sps); fs=framerate(s))
+function upconvert(s::AbstractVector, sps, fc, pulseshape=rrcosfir(_realtype(s), 0.25, sps); fs=framerate(s), threads=nothing)
   if sps != 1
     pad = cld(length(pulseshape), 2*sps) - 1
     z = zeros(complex(_realtype(s)), pad)
@@ -210,8 +215,8 @@ function upconvert(s::AbstractVector, sps, fc, pulseshape=rrcosfir(_realtype(s),
   _sqrt2(s) * real.(s .* _carrier(_realtype(s), fc, s))
 end
 
-function upconvert(s::AbstractMatrix, sps, fc, pulseshape=rrcosfir(_realtype(s), 0.25, sps); fs=framerate(s))
-  _mapchannels(x -> upconvert(x, sps, fc, pulseshape; fs=fs), s)
+function upconvert(s::AbstractMatrix, sps, fc, pulseshape=rrcosfir(_realtype(s), 0.25, sps); fs=framerate(s), threads=nothing)
+  _mapchannels(x -> upconvert(x, sps, fc, pulseshape; fs=fs), s, _usethreads(threads, 18 * sps * length(s)))
 end
 
 """
@@ -221,8 +226,12 @@ and downsamples it by a factor of `sps`. If the `pulseshape` is specified to
 be `nothing`, downsampling is performed without filtering. The default `pulseshape`
 has the precision of the signal. The signal and a given `pulseshape` are promoted
 to a common type.
+
+For a multichannel signal, the channels are by default processed on several
+threads when the job is large enough to benefit. Set `threads=false` to stay on
+the calling thread, or `threads=true` to use threads whatever the size of the job.
 """
-function downconvert(s::AbstractVector, sps, fc, pulseshape=rrcosfir(_realtype(s), 0.25, sps); fs=framerate(s))
+function downconvert(s::AbstractVector, sps, fc, pulseshape=rrcosfir(_realtype(s), 0.25, sps); fs=framerate(s), threads=nothing)
   s = signal(analytic(s), fs)
   s = s .* conj.(_carrier(_realtype(s), fc, s))
   sps == 1 && return signal(s, fs)
@@ -230,14 +239,25 @@ function downconvert(s::AbstractVector, sps, fc, pulseshape=rrcosfir(_realtype(s
   signal(resample(s, 1//sps, pulseshape), fs/sps)
 end
 
-function downconvert(s::AbstractMatrix, sps, fc, pulseshape=rrcosfir(_realtype(s), 0.25, sps); fs=framerate(s))
-  _mapchannels(x -> downconvert(x, sps, fc, pulseshape; fs=fs), s)
+function downconvert(s::AbstractMatrix, sps, fc, pulseshape=rrcosfir(_realtype(s), 0.25, sps); fs=framerate(s), threads=nothing)
+  _mapchannels(x -> downconvert(x, sps, fc, pulseshape; fs=fs), s, _usethreads(threads, 28 * length(s)))
 end
 
-function _mapchannels(f, s)
-  ys = map(f, eachcol(s))
+function _mapchannels(f, s, threaded)
+  ys = threaded ? _tmap(f, eachcol(s)) : map(f, eachcol(s))
   y = stack(samples, ys)
   first(ys) isa SampledSignal ? signal(y, framerate(first(ys))) : y
+end
+
+# `map` with the first item on the calling thread and each of the others in its own task
+function _tmap(f, itr)
+  tasks = [Threads.@spawn f(x) for x ∈ Iterators.drop(itr, 1)]
+  y = f(first(itr))
+  ys = [y]
+  for t ∈ tasks
+    push!(ys, fetch(t)::typeof(y))
+  end
+  ys
 end
 
 """
@@ -337,32 +357,32 @@ julia> x = mseq((1,3))              # generate m-sequence with specification (1,
 ```
 """
 function mseq(m)
-  knownspecs = Dict(  # known m-sequences are specified as base 1 taps
-       2 => (1,2),          3 => (1,3),          4 => (1,4),          5 => (2,5),
-       6 => (1,6),          7 => (1,7),          8 => (1,2,7,8),      9 => (4,9),
-      10 => (3,10),        11 => (9,11),        12 => (6,8,11,12),   13 => (9,10,12,13),
-      14 => (4,8,13,14),   15 => (14,15),       16 => (4,13,15,16),  17 => (14,17),
-      18 => (11,18),       19 => (14,17,18,19), 20 => (17,20),       21 => (19,21),
-      22 => (21,22),       23 => (18,23),       24 => (17,22,23,24), 25 => (22,25),
-      26 => (20,24,25,26), 27 => (22,25,26,27), 28 => (25,28),       29 => (27,29),
-      30 => (7,28,29,30)
-  )
-  if m ∈ keys(knownspecs)
-    spec = collect(knownspecs[m])
-  else
-    spec = collect(m)
-    m = maximum(spec)
+  spec = get(MSEQ_TAPS, m, m)
+  _mseq(Int(maximum(spec)), mapreduce(i -> one(UInt64) << (i - 1), ⊻, spec))
+end
+
+# known m-sequences, specified as base 1 taps
+const MSEQ_TAPS = Dict(
+   2 => (1,2),          3 => (1,3),          4 => (1,4),          5 => (2,5),
+   6 => (1,6),          7 => (1,7),          8 => (1,2,7,8),      9 => (4,9),
+  10 => (3,10),        11 => (9,11),        12 => (6,8,11,12),   13 => (9,10,12,13),
+  14 => (4,8,13,14),   15 => (14,15),       16 => (4,13,15,16),  17 => (14,17),
+  18 => (11,18),       19 => (14,17,18,19), 20 => (17,20),       21 => (19,21),
+  22 => (21,22),       23 => (18,23),       24 => (17,22,23,24), 25 => (22,25),
+  26 => (20,24,25,26), 27 => (22,25,26,27), 28 => (25,28),       29 => (27,29),
+  30 => (7,28,29,30)
+)
+
+function _mseq(m, taps)
+  x = zeros(Float64, 2^m - 1)
+  keep = (one(UInt64) << m) - 1
+  reg = keep
+  for j ∈ eachindex(x)
+    b = count_ones(reg & taps) & 1
+    x[j] = 2.0 * ((reg >> (m - 1)) & 1) - 1.0
+    reg = ((reg << 1) & keep) | b
   end
-  n = 2^m - 1
-  reg = ones(UInt8, m)
-  x = zeros(Float64, n)
-  for j ∈ 1:n
-    b = ⊻(reg[spec]...)
-    reg = circshift(reg, 1)
-    x[j] = 2.0*reg[1] - 1.0
-    reg[1] = b
-  end
-  return x
+  x
 end
 
 """
@@ -494,37 +514,56 @@ $(SIGNATURES)
 Phase-locked loop to track a carrier of frequency approximately `fc` in the input
 signal. The loop locks onto carriers within its pull-in range of `fc`, which grows
 with `bandwidth`. If `fc` is not specified, the loop starts at 0 Hz.
+
+For a multichannel signal, the channels are by default processed on several
+threads when the job is large enough to benefit. Set `threads=false` to stay on
+the calling thread, or `threads=true` to use threads whatever the size of the job.
 """
-function pll(x::AbstractVecOrMat, fc=0.0, bandwidth=1e-3; fs=framerate(x))
-  fs = inHz(fs)
-  fc = inHz(fc)
-  β = √bandwidth
+function pll(x::AbstractVecOrMat, fc=0.0, bandwidth=1e-3; fs=framerate(x), threads=nothing)
   x̄ = samples(x)
   y = similar(x̄, complex(float(eltype(x̄))), size(x̄))
-  for k ∈ 1:nchannels(x̄)
-    xk = @view x̄[:, k]
-    rms = √mean(abs2, xk)
-    g = rms > 0 ? 1 / rms : 0.0
-    ϕ = 0.0
-    ω = 0.0
-    for j ∈ eachindex(xk)
-      v = cis(2π * fc * (j - 1) / fs + ϕ)
-      y[j, k] = v
-      Δϕ = angle(xk[j] * conj(v)) * abs(xk[j]) * g
-      ω += bandwidth * Δϕ
-      ϕ += β * Δϕ + ω
-    end
-  end
-  signal(y, fs)
+  threaded = nchannels(x̄) > 1 && _usethreads(threads, 50 * length(x̄))
+  _foreach(k -> _pll!(y, x̄, k, inHz(fc), bandwidth, inHz(fs)), 1:nchannels(x̄), threaded)
+  signal(y, inHz(fs))
 end
 
-function _sfilt(f::AbstractVector{<:Number}, x::AbstractVector)
+function _pll!(y, x, k, fc, bandwidth, fs)
+  β = √bandwidth
+  xk = @view x[:, k]
+  rms = √mean(abs2, xk)
+  g = rms > 0 ? 1 / rms : 0.0
+  ϕ = 0.0
+  ω = 0.0
+  for j ∈ eachindex(xk)
+    v = cis(2π * fc * (j - 1) / fs + ϕ)
+    y[j, k] = v
+    Δϕ = angle(xk[j] * conj(v)) * abs(xk[j]) * g
+    ω += bandwidth * Δϕ
+    ϕ += β * Δϕ + ω
+  end
+end
+
+function _sfilt(f, x::AbstractVector, threads)
   x̄ = samples(x)
+  _isgpu(x̄) && return signal(_fftconv(f, x̄, eachindex(x̄)), framerate(x))
   signal(conv(f, x̄)[eachindex(x̄)], framerate(x))
 end
 
-_sfilt(f, x) = signal(filt(f, samples(x)), framerate(x))
-_sfilt(b, a, x) = signal(filt(b, a, samples(x)), framerate(x))
+function _sfilt(f, x, threads)
+  x̄ = samples(x)
+  _isgpu(x̄) && return signal(_fftconv(f, x̄, axes(x̄, 1)), framerate(x))
+  g = c -> conv(f, c)[eachindex(c)]
+  ys = _usethreads(threads, 2 * length(x̄)) ? _tmap(g, eachcol(x̄)) : map(g, eachcol(x̄))
+  signal(stack(ys), framerate(x))
+end
+
+_sfilt(b, a, x::AbstractVector, threads) = signal(filt(b, a, samples(x)), framerate(x))
+
+function _sfilt(b, a, x, threads)
+  x̄ = samples(x)
+  _usethreads(threads, 10 * length(x̄)) || return signal(filt(b, a, x̄), framerate(x))
+  signal(stack(_tmap(c -> filt(b, a, c), eachcol(x̄))), framerate(x))
+end
 _sfiltfilt(f, x) = signal(filtfilt(f, samples(x)), framerate(x))
 _sfiltfilt(b, a, x) = signal(filtfilt(b, a, samples(x)), framerate(x))
 _sresample(x, rate) = _sresample(x, rate, _realtype(x).(resample_filter(rate)))
@@ -537,15 +576,22 @@ function _sresample(x, rate, coef)
 end
 
 """
-    filt(f, x::SampledSignal)
-    filt(b, a, x::SampledSignal)
+    filt(f, x::SampledSignal; threads=nothing)
+    filt(b, a, x::SampledSignal; threads=nothing)
 
 Same as [`filt`](https://docs.juliadsp.org/stable/filters/#DSP.filt),
 but retains sampling rate information. The signal and the filter are promoted to
 a common type.
+
+For a multichannel signal, the channels are by default processed on several
+threads when the job is large enough to benefit. Set `threads=false` to stay on
+the calling thread, or `threads=true` to use threads whatever the size of the job.
 """
-DSP.filt(f::AbstractVector{<:Number}, x::SampledSignal) = _sfilt(f, x)
-DSP.filt(b::AbstractVector{<:Number}, a::Union{Number,AbstractVector}, x::SampledSignal) = _sfilt(b, a, x)
+DSP.filt(f::AbstractVector{<:Number}, x::SampledSignal; threads=nothing) = _sfilt(f, x, threads)
+
+function DSP.filt(b::AbstractVector{<:Number}, a::Union{Number,AbstractVector}, x::SampledSignal; threads=nothing)
+  _sfilt(b, a, x, threads)
+end
 
 """
     filtfilt(f, x::SampledSignal)
@@ -575,23 +621,40 @@ DSP.Filters.resample(x::SampledSignal, rate::AbstractFloat, coef::AbstractVector
 """
 $(SIGNATURES)
 Matched filter looking for reference signal `r` in signal `s`.
+
+By default, several threads are used when the job is large enough to benefit: the
+channels of a multichannel signal are processed in parallel, and a long channel
+is processed in blocks. Set `threads=false` to stay on the calling thread, or
+`threads=true` to use threads whatever the size of the job. The output may differ
+in the last few digits with the use of threads.
 """
-function mfilter(r, s::AbstractVector)
+function mfilter(r, s::AbstractVector; threads=nothing)
   issamerate(r, s) || throw(ArgumentError("signals `r` and `s` must have the same sampling rate"))
-  if eltype(r) == eltype(s)
-    r̄ = samples(r)
-    s̄ = samples(s)
-  else
-    T = promote_type(eltype(r), eltype(s))
-    r̄ = convert(AbstractArray{T}, samples(r))
-    s̄ = convert(AbstractArray{T}, samples(s))
-  end
-  f = conj.(reverse(r̄))
-  n = length(r) - 1
-  _sfilt(f, padded(samerateas(s, s̄), (0, n)))[n+1:end]
+  T = promote_type(eltype(r), eltype(s))
+  f = conj.(reverse(convert(AbstractArray{T}, samples(r))))
+  s̄ = convert(AbstractArray{T}, samples(s))
+  _isgpu(s̄) && return signal(_fftconv(f, s̄, length(f):length(f)+length(s̄)-1), framerate(s))
+  nblocks = _usethreads(threads, length(s̄)) ? clamp(length(s̄) ÷ 8length(f), 1, Threads.nthreads()) : 1
+  blocks = _chunks(eachindex(s̄), nblocks)
+  ys = nblocks > 1 ? _tmap(b -> _mfilter(f, s̄, b), blocks) : map(b -> _mfilter(f, s̄, b), blocks)
+  signal(reduce(vcat, ys), framerate(s))
 end
 
-mfilter(r, s::AbstractMatrix) = _mapchannels(x -> mfilter(r, x), s)
+# matched filter output for the samples in `block`, where `f` is the reversed conjugate of the reference
+function _mfilter(f, s, block)
+  n = length(f) - 1
+  y = conv(f, s[first(block):min(last(block) + n, lastindex(s))])
+  y[n+1:n+length(block)]
+end
+
+function mfilter(r, s::AbstractMatrix; threads=nothing)
+  if _isgpu(samples(s))
+    issamerate(r, s) || throw(ArgumentError("signals `r` and `s` must have the same sampling rate"))
+    f = conj.(reverse(samples(r)))
+    return signal(_fftconv(f, samples(s), length(f):length(f)+nframes(s)-1), framerate(s))
+  end
+  _mapchannels(x -> mfilter(r, x; threads), s, _usethreads(threads, 5 * length(s)))
+end
 
 """
     istft(Real, X; nfft, noverlap, window)
@@ -864,6 +927,9 @@ times, `a` is a vector of complex amplitudes of the arrivals, and `m` is the com
 matched filter output (if keyword parameter `mfo` is set to `true`). The arrivals
 are sorted in ascending order of arrival times.
 
+The matched filter uses several threads for a long signal. Set `threads=false` to
+stay on the calling thread, as for [`mfilter`](@ref).
+
 # Examples:
 ```julia-repl
 julia> x = chirp(1000, 5000, 0.1, 40960; window=(tukey, 0.05))
@@ -880,11 +946,11 @@ julia> findsignal(x, y, 3; mfo=true)
 (time = [0.000775, 0.001545, 0.003124], amplitude = [...], mfo=[...])
 ```
 """
-function findsignal(r, s, n=1; prominence=0.0, finetune=2, mingap=1, mfo=false)
+function findsignal(r, s, n=1; prominence=0.0, finetune=2, mingap=1, mfo=false, threads=nothing)
   r̃ = analytic(r)
-  s̃ = analytic(s)
-  m = mfilter(r̃, s̃)
-  m ./= (std(r̃) * length(r̃))
+  s̃ = analytic(s; threads)
+  m = mfilter(r̃, s̃; threads)
+  samples(m) ./= (std(r̃) * length(r̃))
   T = eltype(m)
   m̄ = abs.(samples(m))
   p = prominence > 0 ? peaks(m̄; mingap, prominence=prominence*maximum(m̄)) : peaks(m̄; mingap)
@@ -1010,22 +1076,34 @@ end
 function _finetune(r, s, p, finetune)
   i = max(1, minimum(p) - finetune)
   N = nextfastfft(maximum(p) - minimum(p) + length(r) + 2 * finetune)
-  X = fft(vcat(ComplexF64.(r), zeros(ComplexF64, N - length(r))))
-  S = fft(vcat(ComplexF64.(s[i:min(i+N-1, end)]), zeros(ComplexF64, max(i + N - 1 - length(s), 0))))
+  X = fft(vcat(ComplexF64.(Array(r)), zeros(ComplexF64, N - length(r))))
+  S = fft(vcat(ComplexF64.(Array(s[i:min(i+N-1, end)])), zeros(ComplexF64, max(i + N - 1 - length(s), 0))))
   f = fftfreq(N)
   ii = Float64.(p .- i)
   B = Matrix{ComplexF64}(undef, N, length(p))
   for k ∈ eachindex(ii)
     @views B[:,k] .= X .* cis.(-2π .* ii[k] .* f)
   end
+  G = B' * B
+  b = B' * S
   for _ ∈ 1:3, k ∈ eachindex(ii)
-    ii[k] = _minimize(ii[k] - finetune, ii[k] + finetune; tol=1e-3) do v
-      @views B[:,k] .= X .* cis.(-2π .* v .* f)
-      sum(abs2, B * (B \ S) .- S)
-    end
-    @views B[:,k] .= X .* cis.(-2π .* ii[k] .* f)
+    ii[k] = _minimize(v -> _unexplained!(G, b, B, X, S, f, k, v), ii[k] - finetune, ii[k] + finetune; tol=1e-3)
+    _unexplained!(G, b, B, X, S, f, k, ii[k])
   end
   ii .+ i, B \ S
+end
+
+# Sets column `k` of `B` to the reference delayed by `v` samples, updates `G = B'B`
+# and `b = B'S` to match, and returns the energy of `S` that the columns of `B`
+# leave unexplained, less the energy of `S`.
+function _unexplained!(G, b, B, X, S, f, k, v)
+  Bk = @view B[:, k]
+  Bk .= X .* cis.(-2π .* v .* f)
+  @views mul!(G[:, k], B', Bk)
+  @views G[k, :] .= conj.(G[:, k])
+  b[k] = dot(Bk, S)
+  F = lu(G; check=false)
+  issuccess(F) ? -real(dot(b, F \ b)) : Inf
 end
 
 """
@@ -1145,8 +1223,8 @@ julia> X = dzt(x, 64)
 """
 function dzt(x::AbstractVector, L::Integer, K::Integer)
   length(x) == L * K || throw(ArgumentError("Length of x must be L * K"))
-  X = complex.(collect(transpose(reshape(x, L, K)))) ./ sqrt(_realtype(x)(K))
-  fft!(X, 1)
+  X = complex.(permutedims(reshape(x, L, K))) ./ sqrt(_realtype(x)(K))
+  _isgpu(X) ? fft(X, 1) : fft!(X, 1)
 end
 
 function dzt(x::AbstractVector, L::Integer)
@@ -1175,6 +1253,6 @@ true
 """
 function idzt(X::AbstractMatrix)
   X = ifft(complex.(X), 1)
-  X .*= sqrt(size(X, 1))
-  collect(vec(transpose(X)))
+  X .*= sqrt(_realtype(X)(size(X, 1)))
+  vec(permutedims(X))
 end
