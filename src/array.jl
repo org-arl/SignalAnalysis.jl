@@ -11,15 +11,15 @@ struct Bartlett <: Beamformer end
 @doc """
 Frequency-domain Capon beamformer with diagonal loading factor `γ`.
 """ Capon
-Base.@kwdef struct Capon <: Beamformer
-  γ = 0.0
+Base.@kwdef struct Capon{T<:Real} <: Beamformer
+  γ::T = 0.0
 end
 
 @doc """
 Frequency-domain MUSIC beamformer with `nsignals` signals.
 """ Music
 Base.@kwdef struct Music <: Beamformer
-  nsignals = 1
+  nsignals::Int = 1
 end
 
 """
@@ -68,37 +68,15 @@ julia> steering(rxpos, 1500.0, θ)
 ```
 """
 function steering(rxpos::AbstractMatrix, c, θ::AbstractVector)
-  nsensors = size(rxpos, 2)
-  ndir = length(θ)
-  pos0 = sum(rxpos; dims=2) / nsensors
-  rxpos = rxpos .- pos0
-  size(rxpos, 1) == 1 && (rxpos = vcat(rxpos, zeros(1, nsensors)))
-  size(rxpos, 1) > 2 && (rxpos = rxpos[1:2, :])
-  sd = zeros(nsensors, ndir)
-  for k ∈ 1:ndir
-    for j ∈ 1:nsensors
-      sd[j, k] = -rxpos[:, j]' * [cos(θ[k]), sin(θ[k])] / c
-    end
-  end
-  sd
+  x, y, _ = _coordinates(rxpos)
+  -(x .* cos.(θ)' .+ y .* sin.(θ)') ./ c
 end
 
 function steering(rxpos::AbstractMatrix, c, θ::AbstractMatrix)
-  nsensors = size(rxpos, 2)
-  ndir = size(θ, 1)
-  pos0 = sum(rxpos; dims=2) / nsensors
-  rxpos = rxpos .- pos0
-  size(rxpos, 1) == 1 && (rxpos = vcat(rxpos, zeros(2, nsensors)))
-  size(rxpos, 1) == 2 && (rxpos = vcat(rxpos, zeros(1, nsensors)))
+  x, y, z = _coordinates(rxpos)
   γ = θ[:, 1]
   ϕ = θ[:, 2]
-  sd = zeros(nsensors, ndir)
-  for k ∈ 1:ndir
-    for j ∈ 1:nsensors
-      sd[j, k] = -rxpos[:, j]' * [cos(ϕ[k]) * cos(γ[k]), cos(ϕ[k]) * sin(γ[k]), sin(ϕ[k])] / c
-    end
-  end
-  sd
+  -(x .* (cos.(ϕ) .* cos.(γ))' .+ y .* (cos.(ϕ) .* sin.(γ))' .+ z .* sin.(ϕ)') ./ c
 end
 
 steering(rxpos::AbstractVector, c, θ) = steering(collect(rxpos'), c, θ)
@@ -173,7 +151,7 @@ function beamform(s, f, n, sd; fs=framerate(s), method=Bartlett())
   s̃ = n > 1 ? goertzel(s, f, n; fs=fs) : signal(s, fs)
   diff([extrema(abs.(sd))...])[1] > 5 / framerate(s̃) && @warn "Narrowband assumption not met, try increasing n"
   R = samples(s̃)' * samples(s̃)
-  sv = cis.(2π * f * sd)
+  sv = Complex{_realtype(s)}.(cis.(2π * f * sd))
   beamformer(method, R, sv)
 end
 
@@ -202,4 +180,11 @@ function beamformer(opt::Music, R, sv)
   _, Q = eigen(Hermitian(R), 1:(size(R, 1)-opt.nsignals))
   QS = Q' * sv
   1 ./ real.(dot.(eachcol(QS), eachcol(QS)))
+end
+
+### helpers
+
+function _coordinates(rxpos)
+  p = rxpos .- sum(rxpos; dims=2) ./ size(rxpos, 2)
+  ntuple(i -> i ≤ size(p, 1) ? p[i, :] : zeros(eltype(p), size(p, 2)), 3)
 end

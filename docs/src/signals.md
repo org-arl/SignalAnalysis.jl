@@ -2,11 +2,15 @@
 
 Signals are represented by array-like data types with a series (time, frequency or space domain) per column. The `SampledSignal` data type wraps an array and carries sampling rate as metadata with it. This allows the API to be used without having to specify sampling rate at each call. However, if a user prefers to use other array-like data types, the sampling rate may be provided as a `fs` keyword argument for API calls that require sampling rate.
 
-All code examples in this manual assume you have imported `SignalAnalysis` and `SignalAnalysis.Units`:
+All code examples in this manual assume you have imported `SignalAnalysis`:
 ```julia
-using SignalAnalysis, SignalAnalysis.Units
+using SignalAnalysis
 ```
-The `SignalAnalysis.Units` package re-exports commonly used units (`s`, `ms`, `Hz`, `kHz`, etc) from `Unitful.jl`. In addition, a variable `𝓈` is always exported and is an alias for the `s` unit from `SignalAnalysis.Units`. This allows indexing of signals using time in seconds:
+`SignalAnalysis` exports the units `ms`, `Hz`, `kHz` and `°` from `Unitful.jl`, and `𝓈` as a name for seconds, since `s` is a common variable name.
+
+Decibel values may be written as `3dB` for a power ratio (about 1.995) or `3dBa` for an amplitude ratio (about 1.413). Both give plain numbers, and come from `DSP.jl`.
+
+Units allow indexing of signals using time in seconds:
 ```julia
 # create a 1-second signal sampled at 20 kHz
 x = signal(randn(20000), 20kHz)

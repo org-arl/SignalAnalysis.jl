@@ -47,7 +47,7 @@ by default, and `marker=:none` removes them.
       t = t[1+phase:downsample:end]
     else
       if pooling == :minmax || pooling == :auto
-        pooling = orderedextrema
+        pooling = _orderedextrema
       elseif pooling == :min
         pooling = minimum
       elseif pooling == :max
@@ -124,7 +124,7 @@ Plots the magnitude of a spectrum against frequency.
   if db
     y = amp2db.(y)
     yguide --> "Magnitude (dB)"
-    r isa Real && (ylims := dblims(y, r))
+    r isa Real && (ylims := _dblims(y, r))
   else
     r isa Real && haskey(plotattributes, :ylims) &&
       throw(ArgumentError("ylims given as a dB range needs db=true"))
@@ -228,7 +228,7 @@ Plots the power spectral density of data.
       xlims --> (f[2], f[end])
     end
     y = pow2db.(power(p))
-    j == 1 && r isa Real && (ylims := dblims(y, r))
+    j == 1 && r isa Real && (ylims := _dblims(y, r))
     @series begin
       seriestype := :line
       f, y
@@ -427,7 +427,7 @@ SignalAnalysis.freqz!(args...; kwargs...) = freqz!(args...; kwargs...)
 
 # helper functions
 
-function dblims(y, r)
+function _dblims(y, r)
   y = filter(isfinite, y)
   isempty(y) && return (-r, 0)
   ymax = ceil(Int, maximum(y) / 5) * 5
@@ -435,6 +435,6 @@ function dblims(y, r)
   (ymin, ymax)
 end
 
-orderedextrema(x) = argmin(x) < argmax(x) ? (minimum(x), maximum(x)) : (maximum(x), minimum(x))
+_orderedextrema(x) = argmin(x) < argmax(x) ? (minimum(x), maximum(x)) : (maximum(x), minimum(x))
 
 end # module

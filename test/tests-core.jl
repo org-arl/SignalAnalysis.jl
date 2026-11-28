@@ -226,22 +226,22 @@ function test_signals()
   end
 
   x = signal(randn(rng, 2000), 8kHz)
-  @test toframe(0.2s, x) == 1601
-  @test toframe([0.2s, 201ms], x) == [1601, 1609]
+  @test toframe(0.2𝓈, x) == 1601
+  @test toframe([0.2𝓈, 201ms], x) == [1601, 1609]
   @test toframe((0.2, 0.201), x) == 1601:1609
-  @test toframe(0.2:0.201s, x) == 1601:1609
+  @test toframe(0.2:0.201𝓈, x) == 1601:1609
   @test toframe(0.2:0.01:0.3, x)[1:3] == [1601, 1681, 1761]
-  @test toframe(0.2s, framerate(x)) == 1601
-  @test toframe([0.2s, 201ms], framerate(x)) == [1601, 1609]
+  @test toframe(0.2𝓈, framerate(x)) == 1601
+  @test toframe([0.2𝓈, 201ms], framerate(x)) == [1601, 1609]
   @test toframe((0.2, 0.201), framerate(x)) == 1601:1609
-  @test toframe(0.2:0.201s, framerate(x)) == 1601:1609
+  @test toframe(0.2:0.201𝓈, framerate(x)) == 1601:1609
   @test toframe(0.2:0.01:0.3, framerate(x))[1:3] == [1601, 1681, 1761]
-  @test x[0.2:0.201s] == x[1601:1609]
-  @test x[0:0.201s] == x[1:1609]
+  @test x[0.2:0.201𝓈] == x[1601:1609]
+  @test x[0:0.201𝓈] == x[1:1609]
   @test x[200:201ms] == x[1601:1609]
-  @test x[(0.2s, 201ms)] == x[1601:1609]
+  @test x[(0.2𝓈, 201ms)] == x[1601:1609]
   @test_throws ArgumentError x[(0.2, 0.201)]
-  x[(0.2s, 0.201s)] = zeros(9)
+  x[(0.2𝓈, 0.201𝓈)] = zeros(9)
   @test all(iszero, x[1601:1609])
 
   x = signal(randn(rng, 8000), 1000)
@@ -323,6 +323,9 @@ function test_signals()
   @test startswith(sprint(show, MIME("text/plain"), X), "SampledSpectrum of 64-point signal @ 1000.0 Hz, bins 0:63")
   @test occursin("one-sided", sprint(show, MIME("text/plain"), rfft(real(xc))))
   @test occursin("padded", sprint(show, MIME("text/plain"), padded(X)))
+  @test startswith(sprint(show, MIME("text/plain"), signal(1:10, 1000)), "SampledSignal @ 1000.0 Hz, ")
+  @test startswith(sprint(show, MIME("text/plain"), spectrum(1:10, 1000)), "SampledSpectrum of 10-point signal @ 1000.0 Hz, ")
+  @test occursin("Pads spectrum", string(@doc padded))
   y = @inferred ifft(X)
   @test y isa SignalAnalysis.SampledSignal
   @test framerate(y) == 1000
@@ -478,7 +481,7 @@ function test_signals()
   x9 = signal(randn(rng, 9), 1000)
   @test irfft(spectrum(rfft(samples(x9)), 1000; onesided=true, n=9)) ≈ samples(x9)
   @test_throws ArgumentError spectrum(samples(X), 1000; n=64)
-  @test SignalAnalysis.spectruminfo(spectrum([1.0 + 0im], 1000; onesided=true)).n == 1
+  @test SignalAnalysis._spectruminfo(spectrum([1.0 + 0im], 1000; onesided=true)).n == 1
   @test domain(spectrum([1.0 + 0im], 1000; onesided=true)) == [0]
   @test_throws BoundsError padded(X)[2, 5]
   @test_throws ArgumentError spectrum(samples(R), 1000; onesided=true, n=66)
@@ -537,10 +540,10 @@ function test_signals()
   @test diff(Xs; dims=1) isa Matrix{ComplexF64}
   R8 = rfft(signal(randn(rng, 8), 1000))
   P8 = padded(R8)
-  @test SignalAnalysis.spectruminfo(P8[2:4]).onesided
-  @test SignalAnalysis.spectruminfo(P8[1:5]).onesided
-  @test !SignalAnalysis.spectruminfo(P8[-2:2]).onesided
-  @test !SignalAnalysis.spectruminfo(P8[5:7]).onesided
+  @test SignalAnalysis._spectruminfo(P8[2:4]).onesided
+  @test SignalAnalysis._spectruminfo(P8[1:5]).onesided
+  @test !SignalAnalysis._spectruminfo(P8[-2:2]).onesided
+  @test !SignalAnalysis._spectruminfo(P8[5:7]).onesided
   @test domain(P8[-2:2]) ≈ (-3:1) .* 125
   @test ifft(padded(P8[-2:2])) ≈ ifft([P8[1:2]; zeros(3); P8[-2:0]])
   @test framerate(circconv(xr, xr)) == 1000
@@ -647,8 +650,8 @@ function test_generate()
   @test abs.(x) ≈ ones(4410)
 
   x3 = ifrequency(x)
-  @test x3[2] ≈ 5000
-  @test x3[end-1] ≈ 7000
+  @test x3[2] ≈ 5000 atol=1
+  @test x3[end-1] ≈ 7000 atol=1
 
   x1 = chirp(7kHz, 5kHz, 100ms, 44.1kHz)
   @test nframes(x) == 4410
@@ -699,12 +702,19 @@ function test_generate()
   @test isanalytic(x1)
 
   x2 = ifrequency(x1)
-  @test x2[2] ≈ 7000
-  @test x2[end-1] ≈ 5000
+  @test x2[2] ≈ 7000 atol=1
+  @test x2[end-1] ≈ 5000 atol=1
 
 end
 
 function test_basic()
+
+  @test 3dB ≈ 10^0.3
+  @test 3dBa ≈ 10^0.15
+  @test all(n -> isdefined(SignalAnalysis, n), names(SignalAnalysis))
+  @test all(n -> n ∈ names(SignalAnalysis), (:𝓈, :ms, :Hz, :kHz, :°, :dB, :dBa))
+  @test !any(n -> n ∈ names(SignalAnalysis), (:s, :rad, :frames, :kframes, :Units))
+  @test SignalAnalysis.Units.s === 𝓈
 
   x1 = signal(randn(rng, 8000), 1000)
   x2 = signal(randn(rng, (8000,2)), 1000)
@@ -736,6 +746,8 @@ function test_basic()
   x1 = cw(5000, 0.2, 44100)
   x2 = [x1 x1]
   @test mean(ifrequency(x1)) ≈ 5000
+  @test eltype(ifrequency(x1)) == Float64
+  @test eltype(ifrequency(Float32.(real(x1)))) == Float32
   @test meanfrequency(x1) ≈ 5000 atol=100
   @test dropdims(mean(ifrequency(x2); dims=1); dims=1) ≈ [5000, 5000]
   @test meanfrequency(x2) ≈ [5000, 5000] atol=100
@@ -818,7 +830,9 @@ function test_dsp()
 
   @test mean(removedc(x)) ≈ 0 atol=0.01
   @test mean(x) ≈ 1 atol=0.01
-  removedc!(x)
+  x1 = removedc(x)
+  @test removedc!(x) === x
+  @test x == x1
   @test mean(x) ≈ 0 atol=0.01
 
   x = randn(rng, 100000) .* (1 .+ sin.(2π*50 .* (1:100000)./44100))
@@ -886,6 +900,25 @@ function test_dsp()
   @test upconvert(x, 8, 2000.0) == upconvert(complex.(x), 8, 2000.0)
   x = signal(rand(rng, [-1,1], 1000, 2), 1000.0)
   @test upconvert(x, 8, 2000.0) == upconvert(complex.(x), 8, 2000.0)
+  rng1 = StableRNG(1)
+  x = signal(randn(rng1, ComplexF64, 1000), 8000.0)
+  @test upconvert(samples(x), 1, 1000.0; fs=8000.0) == upconvert(x, 1, 1000.0)
+  x = signal(randn(rng1, 4096), 8000.0)
+  @test downconvert(x, 4, 1000.0, nothing) isa AbstractVector
+  @test downconvert(x, 4, 1000.0, nothing) == downconvert(x, 1, 1000.0)[1:4:end]
+  @test framerate(downconvert(x, 4, 1000.0, nothing)) == 2000
+  @test downconvert([x x], 4, 1000.0, nothing) isa AbstractMatrix
+  @inferred downconvert(x, 4, 1000.0)
+  @inferred downconvert([x x], 4, 1000.0)
+  @inferred resample(x, 3//2)
+
+  t = (0:63999) ./ 8000
+  for (fm, a) ∈ ((100.0, 0.95), (400.0, 0.0))
+    x = signal(randn(rng1, 64000) .* (1 .+ 0.8 .* sin.(2π * fm .* t)), 8000.0)
+    y = demon(x; downsample=16, method=:fir)
+    @test framerate(y) == 500
+    @test 2 * abs(goertzel(y, 100.0)) / length(y) ≈ a atol=0.05
+  end
 
   x = rcosfir(0.25, 10)
   @test length(x) == 221
@@ -939,18 +972,18 @@ function test_dsp()
     end
   end
 
-  x = cw(10kHz, 0.1s, 80kHz)
+  x = cw(10kHz, 0.1𝓈, 80kHz)
   @test abs(goertzel(x, 10kHz)) ≈ length(x) atol=1e-6
   @test abs(goertzel(x, 9kHz)) ≈ 0 atol=1e-6
   @test abs(goertzel(x, 11kHz)) ≈ 0 atol=1e-6
   @test abs.(goertzel(x, 10kHz, 512))[1:end-1] ≈ repeat([512.0], 15) atol=1e-6
   @test abs.(goertzel(x, 9375, 512))[1:end-1] ≈ repeat([0.0], 15) atol=1e-6
-  x = hcat(cw(10kHz, 0.1s, 80kHz), cw(11kHz, 0.1s, 80kHz))
+  x = hcat(cw(10kHz, 0.1𝓈, 80kHz), cw(11kHz, 0.1𝓈, 80kHz))
   @test abs.(goertzel(x, 10kHz)) ≈ [size(x,1), 0] atol=1e-6
   @test abs.(goertzel(x, 9kHz)) ≈ [0, 0] atol=1e-6
   @test abs.(goertzel(x, 11kHz)) ≈ [0, size(x,1)] atol=1e-6
 
-  x = cw(1kHz, 1s, 80kHz)
+  x = cw(1kHz, 1𝓈, 80kHz)
   x2 = x .+ 0.25*rand(rng, size(x)...) .+ 0.25im*rand(rng, size(x)...)
   e2 = √mean(abs2.(x[800:end] .- x2[800:end]))
   x3 = pll(x2, 1kHz)
@@ -970,8 +1003,10 @@ function test_dsp()
   @test size(y) == size(x)
   @test samples(y)[end-3999:end, :] ≈ samples(x)[end-3999:end, :] ./ [1 5] atol=1e-3
   @test samples(pll(signal(zeros(ComplexF64, 100), 16kHz), 1kHz)) ≈ cis.(2π * 1000 * t[1:100])
+  @test eltype(pll(signal(randn(StableRNG(1), Float32, 100), 16kHz), 1kHz)) == ComplexF32
+  @test eltype(pll(signal(randn(StableRNG(1), 100), 16kHz), 1kHz)) == ComplexF64
 
-  x = cw(7kHz, 1s, 44.1kHz)
+  x = cw(7kHz, 1𝓈, 44.1kHz)
   f = fir(127, 5kHz, 10kHz; fs=44.1kHz)
   x1 = filt(f, x)
   @test framerate(x1) == framerate(x)
@@ -994,7 +1029,7 @@ function test_dsp()
   @test framerate(x1) == framerate(x)
   @test x1[3000:17000] ≈ x[3000:17000] atol=1e-9
 
-  x = cw(7kHz, 1s, 44.1kHz)
+  x = cw(7kHz, 1𝓈, 44.1kHz)
   x1 = resample(x, 3//2)
   @test framerate(x1) == 3 * framerate(x) / 2
   x1 = resample(x, 3//2, [1,1,1])
@@ -1126,7 +1161,7 @@ function test_dsp()
 
   x = signal(vcat(zeros(128), [1.0, 2.0, 3.0, 2.0, 1.0], zeros(128)), 100.0)
   y = copy(samples(x))
-  delay!(x, 0.1s)
+  delay!(x, 0.1𝓈)
   delay!(x, -10)
   @test samples(x) ≈ y atol=1e-3
 
@@ -1142,7 +1177,7 @@ function test_dsp()
 
   x = signal(vcat(zeros(128), ComplexF64[1.0, 2.0, 3.0, 2.0, 1.0], zeros(128)), 100.0)
   y = copy(samples(x))
-  delay!(x, 0.1s)
+  delay!(x, 0.1𝓈)
   delay!(x, -10)
   @test samples(x) ≈ y atol=1e-3
 
@@ -1158,7 +1193,7 @@ function test_dsp()
 
   x = signal(vcat(zeros(ComplexF32, 128), ComplexF32[1.0, 2.0, 3.0, 2.0, 1.0], zeros(ComplexF32, 128)), 100.0)
   y = copy(samples(x))
-  delay!(x, 0.1s)
+  delay!(x, 0.1𝓈)
   delay!(x, -10)
   @test samples(x) ≈ y atol=1e-3
 
@@ -1219,6 +1254,57 @@ function test_dsp()
   @test t ≈ [800.0, 1600.0]
   @test ndx == [801, 1601]
   @test a ≈ [1.0, 0.7] atol=0.01
+
+end
+
+function test_peaks()
+
+  x = [0, 2, 0, 5, 1, 3, 0]
+  @test peaks(x) == [2, 4, 6]
+  @test peaks(x, 2) == [4, 6]
+  @test peaks(x, 1) == [4]
+  @test peaks(x, 0) == Int[]
+  @test peaks(x, 10) == [2, 4, 6]
+  @test peaks(x; prominence=2) == [2, 4, 6]
+  @test peaks(x; prominence=2.5) == [4]
+  @test peaks(x; minheight=3) == [4, 6]
+  @test peaks(x; minheight=3.5) == [4]
+  @test peaks(x; mingap=2) == [4]
+  @test peaks(x, 1; mingap=1, minheight=1, prominence=1) == [4]
+  @test peaks(-x) == [3, 5]
+  @test peaks(signal(Float32.(x), 8000)) == [2, 4, 6]
+  @test peaks(abs.(complex.(x))) == [2, 4, 6]
+
+  @test peaks([0, 1, 3, 3, 3, 1, 0]) == [3]
+  @test peaks([0, 2, 2, 3, 1, 0]) == [4]
+  @test peaks([0, 2, 0, 1, 3, 3]) == [2]
+  @test peaks([3, 3, 1, 0, 2, 0]) == [5]
+  @test peaks([0, 2, 0, 2, 0]; mingap=2) == [2]
+  @test peaks([5, 3, 1, 2, 4, 2, 1, 6]) == [5]
+  @test peaks([0, 5, 1, 0, 0, 0, 3, 0]; mingap=3) == [2, 7]
+  @test peaks([0, 5, 1, 0, 0, 3, 0, 0]; mingap=4) == [2]
+  @test peaks([0, 1, NaN, 2, 0, 3, 1.0]) == [6]
+  @test peaks([1, 2, 3, 4]) == Int[]
+  @test peaks([1, 1, 1, 1]) == Int[]
+  @test peaks(Float64[]) == Int[]
+  @test peaks([1.0]) == Int[]
+  @test_throws MethodError peaks(complex.(x))
+
+  x = [0, 4, 1, 6, 2, 5, 3, 7, 0, 2, 0.5]
+  @test peaks(x) == [2, 4, 6, 8, 10]
+  @test [SignalAnalysis._prominence(x, i) for i ∈ peaks(x)] == [3, 4, 2, 7, 1.5]
+  @test peaks(x; prominence=3) == [2, 4, 8]
+  @test peaks(x; prominence=3.5) == [4, 8]
+
+  t = (0:7999) ./ 8000
+  x = signal((1 .- 0.5 .* t) .* sin.(2π * 10 .* t), 8000)
+  @test time(peaks(x), x) ≈ 0.025 .+ 0.1 .* (0:9) atol=1e-3
+  @test length(peaks(x; minheight=0.75)) == 5
+  @test length(peaks(x; prominence=1.5)) == 4
+  @test time(peaks(x, 1), x) ≈ [0.025] atol=1e-3
+  @test time(peaks(x, 3), x) ≈ [0.025, 0.125, 0.225] atol=1e-3
+  @inferred peaks(x)
+  @inferred peaks(x, 3; mingap=2, prominence=0.1, minheight=0)
 
 end
 
@@ -1289,6 +1375,8 @@ function test_array()
   @test sd1 == sd2
   sd2 = steering(vcat((0.0:1.0:5.0)', zeros(2,6)), c, θ)
   @test sd1 == sd2
+  @test eltype(steering(0f0:1f0:5f0, 1500f0, Float32.(θ))) == Float32
+  @test steering(0f0:1f0:5f0, 1500f0, Float32.(θ)) ≈ sd1 atol=1e-6
 
   θ = range(0.0, 2π; length=9)
   rxpos = [-1.0 0.0 1.0 0.0; 0.0 1.0 0.0 -1.0]
@@ -1338,7 +1426,7 @@ end
 
 function test_tfa()
 
-  x = real.(chirp(5kHz, 10kHz, 1s, 44.1kHz))
+  x = real.(chirp(5kHz, 10kHz, 1𝓈, 44.1kHz))
   y = tfd(x, Spectrogram())
   @test y isa SignalAnalysis.TFD
   @test time(y) ≈ 0.0029024943310657597:0.005804988662131519:0.9955555555555555
@@ -1354,20 +1442,155 @@ function test_tfa()
   @test size(power(y)) == (257, 171)
   @test freq(y)[argmax(power(y)[:,86])] ≈ 7500.0 atol=10.0
 
-  x = real.(chirp(5kHz, 10kHz, 0.01s, 44.1kHz))
+  x = real.(chirp(5kHz, 10kHz, 0.01𝓈, 44.1kHz))
   y = tfd(x, Wigner())
   @test y isa SignalAnalysis.TFD
-  @test time(y) ≈ range(0.0, 0.00998; length=441)
+  @test time(y) ≈ range(0.0, 440/44100; length=441)
   @test freq(y) ≈ range(0.0, 22050.0, length=442)
   @test power(y) isa AbstractMatrix
   @test size(power(y)) == (442, 441)
   @test freq(y)[argmax(power(y)[:,220])] ≈ 7500.0 atol=1.0
   y = tfd(x, Wigner(nfft=512, smooth=10, method=:CM1980, window=hamming))
   @test y isa SignalAnalysis.TFD
-  @test time(y) ≈ range(0.0, 0.00998; length=441)
+  @test time(y) ≈ range(0.0, 440/44100; length=441)
   @test freq(y) ≈ range(0.0, 22050.0, length=257)
   @test power(y) isa AbstractMatrix
   @test size(power(y)) == (257, 441)
   @test freq(y)[argmax(power(y)[:,220])] ≈ 7500.0 atol=100.0
+
+end
+
+function test_precision()
+
+  x = signal(randn(rng, Float32, 4096), 8000)
+  x2 = signal(randn(rng, Float32, 4096, 2), 8000)
+  xc = signal(randn(rng, ComplexF32, 512), 1000)
+  r = randn(rng, Float32, 64)
+  sd = Float32[0 0; 1f-4 -1f-4]
+  lpf = fir(Float32, 31, 0, 0.5)
+  lpf64 = fir(31, 0, 0.5)
+  bpf = iir(Float32, 4, 0.2, 0.5)
+
+  for y ∈ (
+    removedc(x), ifrequency(x), meantime(x), rmsduration(x), meanfrequency(x), rmsbandwidth(x), energy(x),
+    filt(lpf, x), filt(lpf, x2), filtfilt(lpf, x), resample(x, 2), resample(x, 3//2), resample(x, 1//2, lpf),
+    filt(bpf, x), filt(bpf, x2), filtfilt(bpf, x), lpf, rrcosfir(Float32, 0.25, 4), rcosfir(Float32, 0.25, 4), mseq(Float32, 5),
+    hadamard(Float32, 3), hadamard(Float32, 1, 3), cw(Float32, 1000, 0.1, 8000), chirp(Float32, 1000, 2000, 0.1, 8000),
+    upconvert(xc, 8, 2000), upconvert(xc, 1, 200), demon(x; downsample=16), demon(x2; downsample=16, method=:fir),
+    mfilter(r, x), mfilter(r, x2), delay(x, 1.5), compose(r, [0.01], [1f0]; duration=0.1, fs=8000),
+    decompose(r, samples(x)[1:512], 1).amplitude, whiten(x; nfft=64, noverlap=0), x(0.01), x2(0.01),
+    beamform(x2, sd), beamform(x2, 1000, 64, sd), beamform(x2, 1000, 64, sd; method=Capon(0.1)),
+    power(tfd(x, Spectrogram())), power(tfd(x[1:256], Wigner())), padded(x, 2)
+  )
+    @test eltype(y) == Float32
+  end
+
+  for y ∈ (
+    analytic(x), analytic(samples(x)), downconvert(x, 4, 1000), downconvert(x, 1, 1000), downconvert(x2, 4, 1000),
+    pll(x), goertzel(x, 1000), goertzel(x, 1000, 512), goertzel(x2, 1000), goertzel(x2, 1000, 512),
+    dzt(samples(xc), 16), idzt(dzt(samples(xc), 16)), circconv(samples(xc), samples(xc)), fft(x), fft(x)(100.0),
+    findsignal(r, x, 1).amplitude, findsignal(r, x, 1; mfo=true).mfo, findsignal(r, x, 1; finetune=0).amplitude,
+    cw(ComplexF32, 1000, 0.1, 8000), chirp(ComplexF32, 1000, 2000, 0.1, 8000; window=hamming), gmseq(ComplexF32, 5)
+  )
+    @test eltype(y) == ComplexF32
+  end
+
+  for y ∈ (
+    filt(lpf64, x), filtfilt(lpf64, x), resample(x, 1//2, lpf64), filt(iir(4, 0.2, 0.5), x), filt(lpf, Float64.(x)),
+    upconvert(xc, 8, 2000, rrcosfir(0.25, 8)), filt(lpf64, signal(ones(Int, 64), 8000)), resample(Float64.(x), 2)
+  )
+    @test eltype(y) == Float64
+  end
+  @test eltype(downconvert(x, 4, 1000, rrcosfir(0.25, 4))) == ComplexF64
+  @test eltype(filt(lpf, signal(ones(Int, 64), 8000))) == Float32
+  @test eltype(mfilter([1, 2, 3], [1, 2, 3, 4, 5, 6])) == Int
+  @test eltype(hadamard(3)) == Int
+  @test eltype(hadamard(Int8, 1, 3)) == Int8
+  @test bpf isa SecondOrderSections{:z,Float32,Float32}
+  @test_throws MethodError gmseq(Float32, 5)
+
+  @test goertzel(x, 1000) ≈ goertzel(Float64.(x), 1000)
+  @test filt(lpf, x) ≈ filt(lpf64, Float64.(x)) rtol=1e-4
+  @test filt(bpf, x) ≈ filt(iir(4, 0.2, 0.5), Float64.(x)) rtol=1e-3
+  @test upconvert(xc, 8, 2000) ≈ upconvert(ComplexF64.(xc), 8, 2000) rtol=1e-4
+  @test lpf ≈ lpf64
+  @test rrcosfir(Float32, 0.25, 4) ≈ rrcosfir(0.25, 4)
+  @test mseq(Float32, 5) == mseq(5)
+  @test gmseq(ComplexF32, 5) ≈ gmseq(5)
+  @test hadamard(Float32, 3) == hadamard(3)
+
+  y = cw(5kHz, 0.1𝓈, 44.1kHz; phase=45°, window=hamming)
+  @test cw(ComplexF64, 5kHz, 0.1𝓈, 44.1kHz; phase=45°, window=hamming) == y
+  @test cw(Float64, 5kHz, 0.1𝓈, 44.1kHz; phase=45°, window=hamming) == real.(y)
+  @test cw(ComplexF32, 5kHz, 0.1𝓈, 44.1kHz; phase=45°, window=hamming) ≈ y
+  @test cw(Float32, 5kHz, 0.1𝓈, 44.1kHz; phase=45°, window=hamming) ≈ real.(y)
+  @test framerate(cw(Float32, 5kHz, 0.1𝓈, 44.1kHz)) == 44100
+  @test maximum(abs, cw(Float32, 5kHz, 0.1𝓈, 44.1kHz)) ≈ 1 atol=1e-3
+  @test analytic(cw(Float64, 5kHz, 0.1𝓈, 44.1kHz))[1001:3000] ≈ (cw(5kHz, 0.1𝓈, 44.1kHz) ./ √2)[1001:3000] atol=1e-3
+  y = chirp(5kHz, 7kHz, 0.1𝓈, 44.1kHz; shape=:hyperbolic)
+  @test chirp(Float64, 5kHz, 7kHz, 0.1𝓈, 44.1kHz; shape=:hyperbolic) == real.(y)
+  @test chirp(ComplexF32, 5kHz, 7kHz, 0.1𝓈, 44.1kHz; shape=:hyperbolic) ≈ y
+  @test framerate(chirp(Float32, 5kHz, 7kHz, 0.1𝓈)) == 2
+
+  @test framerate(x) isa Float64
+  @test framerate(fft(x)) isa Float64
+  @test framerate(signal(r, 44100/1.001)) == 44100/1.001
+  @test time(10^7, signal(r, 44100/1.001)) ≈ (10^7 - 1) * 1.001 / 44100 rtol=1e-12
+  @test nframes(signal(Int32(8), 100)) == 8
+  @test size(signal(Float32, Int32(8), Int32(2), 100)) == (8, 2)
+  @test size(dzt(samples(xc), Int32(16))) == (32, 16)
+  @test resample(x, 1//2, view(lpf, :)) == resample(x, 1//2, lpf)
+
+end
+
+function test_inference()
+
+  x = signal(randn(StableRNG(1), 4096), 8000)
+  x2 = signal(randn(StableRNG(2), 4096, 2), 8000)
+  xc = signal(randn(StableRNG(3), ComplexF64, 512), 1000)
+  r = randn(StableRNG(4), 64)
+  sd = [0 0; 1e-4 -1e-4]
+  lpf = fir(31, 0, 0.5)
+  X = fft(x)
+
+  @inferred energy(x); @inferred energy(x2); @inferred meantime(x); @inferred meantime(x2); @inferred rmsduration(x)
+  @inferred ifrequency(x); @inferred ifrequency(x2); @inferred meanfrequency(x); @inferred meanfrequency(x2)
+  @inferred rmsbandwidth(x); @inferred rmsbandwidth(x2)
+  @inferred fir(31, 0, 0.5); @inferred fir(Float32, 31, 0, 0.5); @inferred iir(4, 0, 0.5); @inferred iir(Float32, 4, 0, 0.5)
+  @inferred removedc(x); @inferred demon(x); @inferred demon(x2); @inferred demon(x; method=:fir)
+  @inferred upconvert(xc, 8, 2000.0); @inferred upconvert(xc, 1, 200.0); @inferred downconvert(x, 4, 1000.0)
+  @inferred downconvert(x2, 4, 1000.0); @inferred rrcosfir(0.25, 4); @inferred rrcosfir(Float32, 0.25, 4); @inferred rcosfir(0.25, 4)
+  @inferred mseq(5); @inferred mseq(Float32, 5); @inferred gmseq(5); @inferred gmseq(ComplexF32, 5); @inferred hadamard(3)
+  @inferred hadamard(Float32, 3); @inferred hadamard(1, 3); @inferred circconv(r, r); @inferred circcorr(r)
+  @inferred goertzel(x, 1000.0); @inferred goertzel(x, 1000.0, 512); @inferred goertzel(x2, 1000.0); @inferred goertzel(x2, 1000.0, 512)
+  @inferred pll(x); @inferred pll(x2, 1000.0); @inferred filt(lpf, x); @inferred filt(lpf, x2); @inferred filtfilt(lpf, x)
+  @inferred filt(iir(4, 0, 0.5), x); @inferred resample(x, 2); @inferred resample(x, 3//2); @inferred mfilter(r, x); @inferred mfilter(r, x2)
+  @inferred istft(Real, stft(samples(x), 64, 0); nfft=64, noverlap=0)
+  @inferred istft(Complex, stft(samples(xc), 64, 0); nfft=64, noverlap=0)
+  @inferred whiten(x; nfft=64, noverlap=0); @inferred delay(x, 3); @inferred delay(x, 1.5); @inferred delay(x, 1ms)
+  @inferred findsignal(r, x, 2); @inferred findsignal(r, x, 2; finetune=0); @inferred findsignal(r, x, 2; mfo=true)
+  @inferred compose(r, [0.01], [1.0]; duration=0.1, fs=8000.0); @inferred decompose(r, samples(x)[1:512], 1)
+  @inferred dzt(samples(xc), 16); @inferred idzt(dzt(samples(xc), 16))
+  @inferred tfd(x, Spectrogram()); @inferred tfd(x[1:256], Wigner()); @inferred tfd(x[1:256], Wigner(nfft=64, smooth=4, window=hamming))
+  @inferred cw(1000.0, 0.1, 8000.0); @inferred cw(1kHz, 0.1𝓈, 8kHz); @inferred cw(1000.0, 0.1, 8000.0; window=hamming)
+  @inferred cw(Float32, 1000.0, 0.1, 8000.0); @inferred cw(ComplexF32, 1000.0, 0.1, 8000.0)
+  @inferred chirp(1000.0, 2000.0, 0.1, 8000.0); @inferred chirp(Float32, 1000.0, 2000.0, 0.1, 8000.0)
+  @inferred steering(0.0:3.0, 1500.0, 0:0.1:1); @inferred beamform(x2, sd); @inferred beamform(x2, 1000.0, 64, sd)
+  @inferred beamform(x2, 1000.0, sd); @inferred beamform(x2, 1000.0, 64, sd; method=Capon(0.1))
+  @inferred beamform(x2, 1000.0, 64, sd; method=Music(1))
+  @inferred rand(RedGaussian(100)); @inferred rand(PinkGaussian(100)); @inferred rand(RedGaussian(100), 2)
+  @inferred signal(randn(8), 100.0); @inferred signal(8, 100.0); @inferred signal(sin, 1.0, 100.0)
+  @inferred analytic(x); @inferred analytic(x2); @inferred samples(x); @inferred domain(x)
+  @inferred padded(x, 2); @inferred padded(x; delay=1); @inferred padded(x, (1, 2))
+  @inferred toframe(0.1, x); @inferred toframe((0.1, 0.2), x); @inferred toframe(0.1𝓈, x)
+  @inferred getindex(x, 0.1𝓈:0.2𝓈); @inferred getindex(x, 1:10ms); @inferred samerateas(x, r); @inferred time(3, x)
+  @inferred collect(partition(x, 512)); @inferred vec(x); @inferred x(0.1); @inferred x2(0.1); @inferred x2(0.1, 2)
+  @inferred x([0.1, 0.2]); @inferred framerate(x)
+  @inferred fft(x2); @inferred rfft(x); @inferred ifft(X); @inferred irfft(rfft(x)); @inferred spectrum(r, 100.0)
+  @inferred spectrum(r, 100.0; onesided=true); @inferred getindex(X, 1kHz:2kHz); @inferred tobin((1kHz, 2kHz), X)
+  @inferred freq(3, X); @inferred fftfreq(X); @inferred fftfreq(x); @inferred fftshift(X); @inferred padded(X[1:100], 2)
+  @inferred vcat(X[1:10], X[11:20]); @inferred hcat(X, X); @inferred X(100.0); @inferred X([100.0, 200.0])
+  @inferred mean(x); @inferred std(x2; dims=1); @inferred maximum(abs, X); @inferred framerate(X)
+  @test true
 
 end

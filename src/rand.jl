@@ -65,7 +65,7 @@ function Random.rand!(rng::AbstractRNG, d::RedGaussian{T}, x::AbstractVector{T})
     v[j] += v[j-1]
   end
   removedc!(v)
-  x .= v[extra+1:end]/3.20377
+  x .= v[extra+1:end]/3.12265
   return x
 end
 
