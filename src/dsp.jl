@@ -4,18 +4,20 @@ export mseq, gmseq, circconv, circcorr, goertzel, pll, hadamard
 export mfilter, findsignal, peaks, dzt, idzt
 export istft, whiten, filt, filtfilt, resample, delay, delay!, compose, decompose
 
-function _responsetype(f1, f2, fs, bandstop)
+# The filter is designed within each branch, since the response type differs
+#  between branches, and Julia 1.10 cannot infer through a union of four types.
+function _design(method, f1, f2, fs, bandstop)
   fs = inHz(fs)
   if f1 == 0
     bandstop && throw(ArgumentError("bandstop filters need both band edges f1 and f2"))
-    Lowpass(2 * inHz(f2) / fs)
+    digitalfilter(Lowpass(2 * inHz(f2) / fs), method)
   elseif f2 === nothing || inHz(f2) == fs/2
     bandstop && throw(ArgumentError("bandstop filters need both band edges f1 and f2"))
-    Highpass(2 * inHz(f1) / fs)
+    digitalfilter(Highpass(2 * inHz(f1) / fs), method)
   elseif bandstop
-    Bandstop(2 * inHz(f1) / fs, 2 * inHz(f2) / fs)
+    digitalfilter(Bandstop(2 * inHz(f1) / fs, 2 * inHz(f2) / fs), method)
   else
-    Bandpass(2 * inHz(f1) / fs, 2 * inHz(f2) / fs)
+    digitalfilter(Bandpass(2 * inHz(f1) / fs, 2 * inHz(f2) / fs), method)
   end
 end
 
@@ -76,7 +78,7 @@ function fir(n::Integer, f1, f2=nothing; fs=2.0, bandstop=false, method=nothing)
 end
 
 fir(method::FIRWindow, f1, f2=nothing; fs=2.0, bandstop=false) =
-  digitalfilter(_responsetype(f1, f2, fs, bandstop), method)
+  _design(method, f1, f2, fs, bandstop)
 
 fir(::Type{T}, args...; kwargs...) where T = T.(fir(args...; kwargs...))
 
@@ -119,7 +121,7 @@ iir(n::Integer, f1, f2=nothing; fs=2.0, bandstop=false) =
   iir(Butterworth(n), f1, f2; fs, bandstop)
 
 iir(method::FilterCoefficients{:s}, f1, f2=nothing; fs=2.0, bandstop=false) =
-  convert(SecondOrderSections, digitalfilter(_responsetype(f1, f2, fs, bandstop), method))
+  convert(SecondOrderSections, _design(method, f1, f2, fs, bandstop))
 
 iir(::Type{T}, args...; kwargs...) where T = convert(SecondOrderSections{:z,T,T}, iir(args...; kwargs...))
 
@@ -886,7 +888,7 @@ function findsignal(r, s, n=1; prominence=0.0, finetune=2, mingap=1, mfo=false)
   T = eltype(m)
   m̄ = abs.(samples(m))
   p = prominence > 0 ? peaks(m̄; mingap, prominence=prominence*maximum(m̄)) : peaks(m̄; mingap)
-  none = (time=Float64[], amplitude=T[], mfo=mfo ? m : empty(m))
+  none = (time=Float64[], amplitude=T[], mfo=mfo ? m : m[1:0])
   length(p) > length(s̃)/10 && return none
   p = p[partialsortperm(m̄[p], 1:min(n, length(p)); rev=true)]
   isempty(p) && return none

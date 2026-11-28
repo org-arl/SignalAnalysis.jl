@@ -39,15 +39,8 @@ end
 $(SIGNATURES)
 Computes mean frequency of a signal.
 """
-function meanfrequency(s::AbstractMatrix; fs=framerate(s), nfft=1024, window=nothing)
-  fs = inHz(fs)
-  rv = mapslices(samples(s); dims=1) do s1
-    p = welch_pgram(s1, min(nfft, length(s1)); fs=fs, window=window)
-    f = freq(p)
-    _wmean(f, power(p))
-  end
-  _realtype(s).(dropdims(rv, dims=1))
-end
+meanfrequency(s::AbstractMatrix; fs=framerate(s), nfft=1024, window=nothing) =
+  [meanfrequency(x; fs, nfft, window) for x ∈ eachcol(samples(s))]
 
 function meanfrequency(s::AbstractVector; fs=framerate(s), nfft=1024, window=nothing)
   p = welch_pgram(s, min(nfft, length(s)); fs=inHz(fs), window=window)
@@ -59,16 +52,8 @@ end
 $(SIGNATURES)
 Computes RMS bandwidth of a signal.
 """
-function rmsbandwidth(s::AbstractMatrix; fs=framerate(s), nfft=1024, window=nothing)
-  fs = inHz(fs)
-  rv = mapslices(samples(s); dims=1) do s1
-    p = welch_pgram(s1, min(nfft, length(s1)); fs=fs, window=window)
-    f = freq(p)
-    f0 = _wmean(f, power(p))
-    sqrt.(_wmean((f.-f0).^2, power(p)))
-  end
-  _realtype(s).(dropdims(rv, dims=1))
-end
+rmsbandwidth(s::AbstractMatrix; fs=framerate(s), nfft=1024, window=nothing) =
+  [rmsbandwidth(x; fs, nfft, window) for x ∈ eachcol(samples(s))]
 
 function rmsbandwidth(s::AbstractVector; fs=framerate(s), nfft=1024, window=nothing)
   p = welch_pgram(s, min(nfft, length(s)); fs=inHz(fs), window=window)
