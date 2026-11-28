@@ -1145,6 +1145,16 @@ function test_dsp()
   @test t ≈ [0.000775, 0.001544, 0.003125] atol=1e-5
   @test real(a) / real(a[3]) ≈ [0.8, -0.7, 1.0] atol=1e-2
 
+  for ft ∈ (0, 2), kwargs ∈ ((prominence=1.1,), (prominence=1.1, mfo=true))
+    t, a, m = findsignal(x, y, 3; finetune=ft, kwargs...)
+    @test t == Float64[]
+    @test a == ComplexF64[]
+    @test length(m) == (get(kwargs, :mfo, false) ? length(y) : 0)
+  end
+  t, a, m = findsignal(x, y, 0)
+  @test isempty(t) && isempty(a) && isempty(m)
+  @inferred findsignal(x, y, 3; prominence=1.1)
+
   @test delay!([1,2,3,4], -1) == [2,3,4,0]
   @test delay!([1,2,3,4], 1) == [0,1,2,3]
 

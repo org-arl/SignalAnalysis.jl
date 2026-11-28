@@ -886,9 +886,10 @@ function findsignal(r, s, n=1; prominence=0.0, finetune=2, mingap=1, mfo=false)
   T = eltype(m)
   m̄ = abs.(samples(m))
   p = prominence > 0 ? peaks(m̄; mingap, prominence=prominence*maximum(m̄)) : peaks(m̄; mingap)
-  mf = mfo ? m : empty(m)
-  length(p) > length(s̃)/10 && return (time=Float64[], amplitude=T[], mfo=mf)
+  none = (time=Float64[], amplitude=T[], mfo=mfo ? m : empty(m))
+  length(p) > length(s̃)/10 && return none
   p = p[partialsortperm(m̄[p], 1:min(n, length(p)); rev=true)]
+  isempty(p) && return none
   if finetune == 0
     t = time(Float64.(p), s̃)
     a = collect(samples(m)[p])
@@ -898,7 +899,7 @@ function findsignal(r, s, n=1; prominence=0.0, finetune=2, mingap=1, mfo=false)
     a = T.(â)
   end
   ndx = sortperm(t)
-  (time=t[ndx], amplitude=a[ndx], mfo=mf)
+  (time=t[ndx], amplitude=a[ndx], mfo=none.mfo)
 end
 
 """
