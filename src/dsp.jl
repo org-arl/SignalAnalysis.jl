@@ -61,6 +61,10 @@ julia> bsf = fir(127, 1kHz, 5kHz; fs=44.1kHz, bandstop=true) # design a bandstop
 julia> lpf = fir(FIRWindow(hamming(63)), 0, 10kHz; fs=44.1kHz) # use a Hamming window
 63-element Array{Float64,1}:
   ⋮
+
+julia> lpf = fir(Float32, 127, 0, 10kHz; fs=44.1kHz) # single precision filter
+127-element Array{Float32,1}:
+  ⋮
 ```
 """
 function fir(n::Integer, f1, f2=nothing; fs=2.0, bandstop=false, method=nothing)
@@ -106,6 +110,7 @@ julia> lpf = iir(4, 0, 1kHz; fs=8kHz)                       # Butterworth lowpas
 julia> hpf = iir(4, 100Hz; fs=8kHz)                         # Butterworth highpass filter
 julia> bpf = iir(Chebyshev1(4, 1), 1kHz, 2kHz; fs=8kHz)     # Chebyshev bandpass filter
 julia> bsf = iir(Elliptic(4, 0.5, 40), 950Hz, 1050Hz; fs=8kHz, bandstop=true)
+julia> lpf = iir(Float32, 4, 0, 1kHz; fs=8kHz)              # single precision filter
 julia> y = filt(lpf, x)                                     # apply the filter
 julia> freqz(bpf; fs=8kHz)                                  # plot the frequency response
 ```
