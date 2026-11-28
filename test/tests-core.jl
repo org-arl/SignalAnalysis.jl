@@ -1541,6 +1541,19 @@ function test_precision()
   @test size(dzt(samples(xc), Int32(16))) == (32, 16)
   @test resample(x, 1//2, view(lpf, :)) == resample(x, 1//2, lpf)
 
+  y = signal(randn(StableRNG(1), 1000), 8000)
+  @test resample(y, 1.5) isa SignalAnalysis.SampledSignal
+  @test framerate(resample(y, 1.5)) == 12000
+  @test samples(resample(y, 1.5)) == resample(samples(y), 1.5)
+  @test resample(y, 1.5, resample_filter(1.5)) == resample(y, 1.5)
+  @test resample(y, 1.5, view(resample_filter(1.5), :)) == resample(y, 1.5)
+  @test framerate(resample([y y], 0.75)) == 6000
+  @test size(resample([y y], 0.75)) == (750, 2)
+  @test eltype(resample(Float32.(y), 1.5)) == Float32
+  @test resample(Float32.(y), 1.5) ≈ resample(y, 1.5) rtol=1e-3
+  @inferred resample(y, 1.5)
+  @test_throws MethodError mseq(5, π/2)
+
 end
 
 function test_inference()

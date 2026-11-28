@@ -329,7 +329,7 @@ julia> x = mseq((1,3))              # generate m-sequence with specification (1,
  -1.0
 ```
 """
-function mseq(m, θ=π/2)
+function mseq(m)
   knownspecs = Dict(  # known m-sequences are specified as base 1 taps
        2 => (1,2),          3 => (1,3),          4 => (1,4),          5 => (2,5),
        6 => (1,6),          7 => (1,7),          8 => (1,2,7,8),      9 => (4,9),
@@ -561,6 +561,9 @@ precision of the signal. The signal and a given `coef` are promoted to a common 
 DSP.Filters.resample(x::SampledSignal, rate::Union{Integer,Rational}) = _sresample(x, rate)
 DSP.Filters.resample(x::SampledSignal, rate::Union{Integer,Rational}, coef::Vector) = _sresample(x, rate, coef)
 DSP.Filters.resample(x::SampledSignal, rate::Union{Integer,Rational}, coef::AbstractVector) = _sresample(x, rate, collect(coef))
+DSP.Filters.resample(x::SampledSignal, rate::AbstractFloat) = _sresample(x, rate)
+DSP.Filters.resample(x::SampledSignal, rate::AbstractFloat, coef::Vector) = _sresample(x, rate, coef)
+DSP.Filters.resample(x::SampledSignal, rate::AbstractFloat, coef::AbstractVector) = _sresample(x, rate, collect(coef))
 
 """
 $(SIGNATURES)
