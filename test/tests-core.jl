@@ -961,6 +961,24 @@ function test_dsp()
   end
 
   @test mseq((1,3)) == mseq(3)
+  function shiftregister(taps)
+    reg = ones(Int, maximum(taps))
+    map(1:2^length(reg)-1) do _
+      bit = reg[end]
+      reg = [reduce(⊻, reg[collect(taps)]); reg[1:end-1]]
+      2.0bit - 1.0
+    end
+  end
+  @test mseq(8) == shiftregister((1,2,7,8))
+  @test mseq(13) == shiftregister((9,10,12,13))
+  @test mseq(15) == shiftregister((14,15))
+  @test mseq((2,5)) == mseq([2,5]) == shiftregister((2,5))
+  @test mseq((3,10)) == shiftregister((3,10))
+  @test mseq(5.0) == mseq(5)
+  x = mseq(18)
+  @test length(x) == 2^18-1
+  @test sum(x) == 1
+  @test sum(x .* circshift(x, 1000)) == -1
   @test all(gmseq(3, 0) .== 1.0)
 
   for j ∈ [1,2,4,8]
@@ -1432,6 +1450,24 @@ function test_array()
   @test maximum(e) ≈ 16.0 atol=0.1
   @test meanfrequency(bfo[:,135]) ≈ fc atol=10.0
 
+  x = randn(StableRNG(1), 200, 3)
+  sd = [0.0 0.01 -0.02 1.0; 0.0 -0.03 0.005 -1.0; 0.0 0.0 0.02 0.0]
+  δ = round.(Int, -sd .* 1000)
+  y = [sum(checkbounds(Bool, x, n - δ[j, k], j) ? x[n - δ[j, k], j] : 0.0 for j ∈ 1:3) for n ∈ 1:200, k ∈ 1:4]
+  @test samples(beamform(x, sd; fs=1000)) == y
+  @test samples(beamform(signal(x, 1000), sd)) == y
+  @test framerate(beamform(signal(x, 1000), sd)) == 1000
+  @test samples(beamform(x[:, 1], sd[1:1, :]; fs=1000)) == [n - δ[1, k] ∈ 1:200 ? x[n - δ[1, k], 1] : 0.0 for n ∈ 1:200, k ∈ 1:4]
+  @test samples(beamform(complex.(x), sd; fs=1000)) == complex.(y)
+  @test samples(beamform(x, sd; fs=1000, threads=false)) == y
+  @test samples(beamform(x, sd; fs=1000, threads=true)) == y
+  x = randn(StableRNG(1), Float32, 20000, 4)
+  sd = Float32.(steering(0.1 .* (0:3), 1500.0, range(0, π; length=61)))
+  @test beamform(x, sd; fs=48000) == beamform(x, sd; fs=48000, threads=false)
+  @test beamform(x, sd; fs=48000, threads=true) == beamform(x, sd; fs=48000, threads=false)
+  @inferred beamform(x, sd; fs=48000)
+  @inferred beamform(x, sd; fs=48000, threads=true)
+
 end
 
 function test_tfa()
@@ -1467,6 +1503,149 @@ function test_tfa()
   @test power(y) isa AbstractMatrix
   @test size(power(y)) == (257, 441)
   @test freq(y)[argmax(power(y)[:,220])] ≈ 7500.0 atol=100.0
+
+  x = signal(randn(StableRNG(1), 100), 1000)
+  xc = signal(randn(StableRNG(2), ComplexF64, 100), 1000)
+  one = power(tfd(x, Wigner(nfft=64, smooth=3, window=hamming)))
+  two = power(tfd(x, Wigner(nfft=64, smooth=3, window=hamming); onesided=false))
+  @test size(two) == (64, 100)
+  @test one ≈ two[33:-1:1,:]
+  @test two[34:64,:] ≈ two[32:-1:2,:]
+  @test freq(tfd(x, Wigner(nfft=64); onesided=false)) == -500:15.625:484.375
+  @test power(tfd(xc, Wigner())) isa Matrix{Float64}
+  @test power(tfd(ComplexF32.(xc), Wigner())) isa Matrix{Float32}
+  @test power(tfd(xc, Wigner(nfft=64))) ≈ power(tfd(samples(xc), Wigner(nfft=64); fs=1000))
+  p = power(tfd(x, Wigner(nfft=64)))
+  @test power(tfd(x, Wigner(nfft=64, smooth=1))) == p
+  @test power(tfd(x, Wigner(nfft=64, smooth=4)))[:,10] ≈ vec(mean(p[:,7:10]; dims=2))
+  @test power(tfd(x, Wigner(nfft=64, smooth=4)))[:,2] ≈ vec(sum(p[:,1:2]; dims=2)) / 4
+  @test power(tfd(x, Wigner(nfft=64, window=hamming))) ≈ power(tfd(x, Wigner(nfft=64, window=hamming(64))))
+  for nfft ∈ (63, 101, 255)
+    y = tfd(x, Wigner(nfft=nfft))
+    @test size(power(y)) == (min(nfft, 200)÷2+1, 100)
+    @test all(isfinite, power(y))
+    @test size(power(tfd(xc, Wigner(nfft=nfft)))) == (min(nfft, 200), 100)
+  end
+  @test size(power(tfd(x[1:0], Wigner()))) == (1, 0)
+  @test vec(sum(power(tfd(xc, Wigner())); dims=1)) ≈ 200 .* abs2.(xc) ./ √(2π)
+  @test vec(sum(power(tfd(xc, Wigner(nfft=63))); dims=1)) ≈ 63 .* abs2.(xc) ./ √(2π)
+  y = tfd(cw(1010.0, 0.032, 8000.0), Wigner())
+  @test freq(y)[[321, 322]] == [1000.0, 1015.625]
+  @test all(>(50), power(y)[[321, 322], 128])
+  @test all(<(0), power(y)[[320, 323], 128])
+  y = tfd(real(cw(1010.0, 0.032, 8000.0)), Wigner())
+  @test all(>(10), power(y)[[65, 66], 128])
+  @test power(tfd(signal(1:50, 100), Wigner())) == power(tfd(signal(1.0:50.0, 100), Wigner()))
+  @test_throws ArgumentError tfd(x, Wigner(method=:unknown))
+  @test_throws ArgumentError tfd(xc, Wigner(); onesided=true)
+
+end
+
+function test_threads()
+
+  x = signal(randn(StableRNG(1), 600), 8000)
+  x3 = signal(randn(StableRNG(2), 600, 3), 8000)
+  xc = signal(randn(StableRNG(3), ComplexF64, 80, 3), 1000)
+  r = randn(StableRNG(4), 32)
+  t = 0.07 .* rand(StableRNG(5), 50)
+  f = 8000 .* rand(StableRNG(6), 20)
+  sd = steering(0.1 .* (0:2), 1500.0, range(0, π; length=7))
+  lpf = fir(31, 0, 1kHz; fs=8kHz)
+  @test samples(filt(lpf, x3)) ≈ filt(lpf, samples(x3))
+  @test samples(filt([1.0, 0.5], [1.0, -0.3], x3)) == filt([1.0, 0.5], [1.0, -0.3], samples(x3))
+  for g ∈ (
+    th -> x(t; threads=th), th -> x3(t; threads=th), th -> x3(t, 2; threads=th),
+    th -> fft(x)(f; threads=th), th -> fft(x3)(f; threads=th), th -> rfft(x3)(f, 3; threads=th),
+    th -> pll(x3, 1000.0; threads=th), th -> pll(x, 1000.0; threads=th),
+    th -> upconvert(xc, 4, 2000.0; threads=th), th -> upconvert(xc[:,1], 4, 2000.0; threads=th),
+    th -> downconvert(x3, 4, 1000.0; threads=th), th -> downconvert(x, 4, 1000.0; threads=th),
+    th -> beamform(x3, sd; threads=th),
+    th -> analytic(x3; threads=th), th -> analytic(x; threads=th), th -> analytic(samples(x3); threads=th),
+    th -> filt(lpf, x3; threads=th), th -> filt(lpf, x; threads=th), th -> filt(lpf, complex.(x3); threads=th),
+    th -> filt([1.0, 0.5], [1.0, -0.3], x3; threads=th), th -> filt([1.0, 0.5], [1.0, -0.3], x; threads=th), th -> filt([1.0, 0.5], 2.0, x3; threads=th),
+    th -> power(tfd(x, Wigner(); threads=th)), th -> power(tfd(xc[:,1], Wigner(nfft=64, smooth=5, window=hamming); threads=th)),
+    th -> power(tfd(x[1:3], Wigner(smooth=2); threads=th))
+  )
+    y = g(false)
+    @test g(true) == y
+    @test g(nothing) == y
+    @test typeof(g(true)) == typeof(y)
+  end
+  @test x3(t) == [x3(τ, j) for τ ∈ t, j ∈ 1:3]
+  @test x(t) == [x(τ) for τ ∈ t]
+  @test fft(x3)(f) == [fft(x3)(ν, j) for ν ∈ f, j ∈ 1:3]
+  @test framerate(downconvert(x3, 4, 1000.0; threads=true)) == 2000
+  @test framerate(upconvert(xc, 4, 2000.0; threads=true)) == 4000
+  @test_throws ArgumentError mfilter(signal(r, 4000), x3; threads=true)
+  for y ∈ (x, x3, x3[:,1:1], x[1:40], x[1:5], complex.(x), signal(randn(StableRNG(8), 50000), 8000))
+    @test mfilter(r, y; threads=true) ≈ mfilter(r, y; threads=false) rtol=1e-12
+    @test mfilter(r, y) ≈ mfilter(r, y; threads=false) rtol=1e-12
+    @test typeof(mfilter(r, y; threads=true)) == typeof(mfilter(r, y; threads=false))
+  end
+  @test mfilter(r, x; threads=true) ≈ [sum(r[k] * (j+k-1 ≤ 600 ? x[j+k-1] : 0.0) for k ∈ 1:32) for j ∈ 1:600]
+  y = signal(zeros(300000), 8000)
+  y[200001:200032] .= r
+  @test findsignal(r, y; prominence=0.5, threads=true).time ≈ [25.0] atol=1e-5
+  @test findsignal(r, y; prominence=0.5, threads=true).time ≈ findsignal(r, y; prominence=0.5, threads=false).time atol=1e-9
+  big = signal(randn(StableRNG(7), 20000, 4), 8000)
+  @test mfilter(r, big) ≈ mfilter(r, big; threads=false) rtol=1e-12
+  @test pll(big, 1000.0) == pll(big, 1000.0; threads=false)
+  @test downconvert(big, 4, 1000.0) == downconvert(big, 4, 1000.0; threads=false)
+  @test big(0:1e-3:2) == big(0:1e-3:2; threads=false)
+
+end
+
+function test_gpu()
+
+  x = randn(StableRNG(1), Float32, 500)
+  x2 = randn(StableRNG(2), 501, 3)
+  xc = randn(StableRNG(3), ComplexF64, 500, 2)
+  r = randn(StableRNG(4), Float32, 37)
+  rc = randn(StableRNG(5), ComplexF64, 20)
+  h = fir(63, 0, 1000; fs=8000)
+
+  @test !SignalAnalysis._isgpu(x)
+  @test !SignalAnalysis._isgpu(signal(x, 8000))
+  @test SignalAnalysis._isgpu(JLArray(x))
+  @test SignalAnalysis._isgpu(view(JLArray(x2), :, 1))
+  @test SignalAnalysis._isgpu(samples(signal(JLArray(x), 8000)))
+  @test SignalAnalysis._todevice(x, r) === r
+  @test SignalAnalysis._todevice(JLArray(x), r) isa JLArray{Float32,1}
+  @test Array(SignalAnalysis._todevice(JLArray(x), r)) == r
+  @test @inferred(SignalAnalysis._isgpu(x)) == false
+  @test @inferred(SignalAnalysis._isgpu(JLArray(x))) == true
+
+  @test SignalAnalysis._cpu(x) === x
+  @test SignalAnalysis._cpu(JLArray(x)) == x
+  @test SignalAnalysis._cpu(JLArray(x)) isa Vector{Float32}
+  sd = Float32.(steering(0.1 .* (0:2), 1500.0, range(0, π; length=7)))
+  y = signal(Float32.(x2), 8000)
+  bfo = beamform(signal(JLArray(samples(y)), 8000), JLArray(sd))
+  @test bfo == beamform(y, sd)
+  @test typeof(bfo) == typeof(beamform(y, sd))
+  @test beamform(analytic(y), 1000, JLArray(sd)) == beamform(analytic(y), 1000, sd)
+  @test beamform(analytic(y), 1000, JLArray(sd); method=Capon(0.1)) == beamform(analytic(y), 1000, sd; method=Capon(0.1))
+
+  fftmfilter(r, s) = SignalAnalysis._fftconv(conj.(reverse(r)), s, length(r):length(r)+size(s, 1)-1)
+  for (r1, s) ∈ ((r, x), (r, x2), (rc, xc), (rc, x), (r, xc), (r, x[1:10]))
+    y = fftmfilter(r1, s)
+    @test y ≈ samples(mfilter(r1, s)) rtol=1e-4
+    @test typeof(y) == typeof(samples(mfilter(r1, s)))
+    @inferred fftmfilter(r1, s)
+  end
+  for s ∈ (x, x2, xc)
+    y = SignalAnalysis._fftconv(h, s, axes(s, 1))
+    @test y ≈ filt(h, s) rtol=1e-4
+    @test typeof(y) == typeof(filt(h, s))
+    @test samples(filt(h, signal(s, 8000))) ≈ filt(h, s) rtol=1e-4
+    @test typeof(samples(filt(h, signal(s, 8000)))) == typeof(filt(h, s))
+  end
+  for s ∈ (x, x2, x[1:499], x2[1:500,:])
+    y = SignalAnalysis._fftanalytic(s)
+    @test y ≈ analytic(s) rtol=1e-4
+    @test typeof(y) == typeof(analytic(s))
+    @inferred SignalAnalysis._fftanalytic(s)
+  end
 
 end
 
@@ -1595,6 +1774,14 @@ function test_inference()
   @inferred compose(r, [0.01], [1.0]; duration=0.1, fs=8000.0); @inferred decompose(r, samples(x)[1:512], 1)
   @inferred dzt(samples(xc), 16); @inferred idzt(dzt(samples(xc), 16))
   @inferred tfd(x, Spectrogram()); @inferred tfd(x[1:256], Wigner()); @inferred tfd(x[1:256], Wigner(nfft=64, smooth=4, window=hamming))
+  @inferred tfd(xc, Wigner(method=:CM1980)); @inferred tfd(x[1:256], Wigner(); onesided=false); @inferred tfd(x[1:256], Wigner(); threads=true)
+  @inferred x([0.1, 0.2]); @inferred x2([0.1, 0.2]); @inferred x2([0.1, 0.2], 2); @inferred x([0.1, 0.2]; threads=true)
+  @inferred fft(x)([100.0, 200.0]); @inferred fft(x2)([100.0, 200.0]); @inferred fft(x2)([100.0, 200.0], 2; threads=true)
+  @inferred pll(x2, 1000.0; threads=true); @inferred mfilter(r, x2; threads=true); @inferred mfilter(r, x; threads=false); @inferred mfilter(r, x; threads=true); @inferred findsignal(r, x, 2; threads=true)
+  @inferred upconvert(hcat(xc, xc), 8, 2000.0; threads=true); @inferred downconvert(x2, 4, 1000.0; threads=true)
+  @inferred mseq((1, 3)); @inferred mseq([2, 5])
+  @inferred analytic(x2; threads=true); @inferred analytic(x; threads=true); @inferred filt(lpf, x2; threads=true)
+  @inferred filt([1.0, 0.5], [1.0, -0.3], x2; threads=true); @inferred filt([1.0, 0.5], [1.0, -0.3], x2)
   @inferred cw(1000.0, 0.1, 8000.0); @inferred cw(1kHz, 0.1𝓈, 8kHz); @inferred cw(1000.0, 0.1, 8000.0; window=hamming)
   @inferred cw(Float32, 1000.0, 0.1, 8000.0); @inferred cw(ComplexF32, 1000.0, 0.1, 8000.0)
   @inferred chirp(1000.0, 2000.0, 0.1, 8000.0); @inferred chirp(Float32, 1000.0, 2000.0, 0.1, 8000.0)

@@ -303,8 +303,8 @@ DSP.freq(i::AbstractArray{<:Real}, X::SampledSpectrum) = (_spectruminfo(X).k0 .+
 const FrequencyLike = Union{Real,Units.Unitful.Frequency}
 
 """
-    (X::SampledSpectrum)(f)
-    (X::SampledSpectrum)(f, ch)
+    (X::SampledSpectrum)(f; threads=nothing)
+    (X::SampledSpectrum)(f, ch; threads=nothing)
 
 Evaluate spectrum `X` at frequency `f`, which may lie between bins. The frequency
 `f` is in Hz, or may be given with frequency units (e.g. `1.5kHz`). The result is
@@ -324,7 +324,10 @@ For a single-channel spectrum, `X(f)` returns a single value. For a multichannel
 spectrum, it returns a vector with one value per channel, and `X(f, ch)` returns
 the value of channel `ch`. If `f` is a vector of frequencies, the result is a
 vector (for a single-channel spectrum, or when `ch` is given), or a matrix with
-one row per frequency and one column per channel.
+one row per frequency and one column per channel. By default, a vector of
+frequencies is evaluated on several threads when the job is large enough to
+benefit. Set `threads=false` to stay on the calling thread, or `threads=true`
+to use threads whatever the size of the job.
 
 # Examples:
 ```julia-repl
@@ -348,15 +351,15 @@ function (X::SampledSpectrum)(f::FrequencyLike, ch::Integer)
   _dtftvalue(B, ks, _fractionalbin(f, X), ch)
 end
 
-function (X::SampledSpectrum)(f::AbstractVector)
+function (X::SampledSpectrum)(f::AbstractVector; threads=nothing)
   B, ks = _binswithindices(X)
-  _dtftvalue(B, ks, _fractionalbin.(f, Ref(X)))
+  _dtftvalue(B, ks, X, f, threads)
 end
 
-function (X::SampledSpectrum)(f::AbstractVector, ch::Integer)
+function (X::SampledSpectrum)(f::AbstractVector, ch::Integer; threads=nothing)
   Base.checkindex(Bool, axes(X, 2), ch) || throw(BoundsError(X, (f, ch)))
   B, ks = _binswithindices(X)
-  [_dtftvalue(B, ks, _fractionalbin(f1, X), ch) for f1 ∈ f]
+  _dtftvalue(B, ks, X, f, ch, threads)
 end
 
 _fractionalbin(f, X) = Float64(inHz(f)) * _spectruminfo(X).n / framerate(X)
@@ -372,8 +375,31 @@ end
 
 _dtftvalue(B::AbstractVector, ks, ν::Real) = _dtftvalue(B, ks, ν, 1)
 _dtftvalue(B::AbstractMatrix, ks, ν::Real) = [_dtftvalue(B, ks, ν, j) for j ∈ axes(B, 2)]
-_dtftvalue(B::AbstractVector, ks, νs::AbstractVector) = [_dtftvalue(B, ks, ν, 1) for ν ∈ νs]
-_dtftvalue(B::AbstractMatrix, ks, νs::AbstractVector) = [_dtftvalue(B, ks, ν, j) for ν ∈ νs, j ∈ axes(B, 2)]
+_dtftvalue(B::AbstractVector, ks, X, f::AbstractVector, threads) = _dtftvalue(B, ks, X, f, 1, threads)
+
+function _dtftvalue(B, ks, X, f::AbstractVector, ch, threads)
+  Base.require_one_based_indexing(f)
+  y = Vector{complex(float(eltype(B)))}(undef, length(f))
+  threaded = _usethreads(threads, DTFT_TIME * length(ks) * length(y))
+  _foreach(i -> y[i] = _dtftvalue(B, ks, _fractionalbin(f[i], X), ch), eachindex(f), threaded)
+  y
+end
+
+function _dtftvalue(B::AbstractMatrix, ks, X, f::AbstractVector, threads)
+  Base.require_one_based_indexing(f)
+  y = Matrix{complex(float(eltype(B)))}(undef, length(f), size(B, 2))
+  threaded = _usethreads(threads, DTFT_TIME * length(ks) * length(y))
+  _foreach(eachindex(f), threaded) do i
+    ν = _fractionalbin(f[i], X)
+    for (k, j) ∈ enumerate(axes(B, 2))
+      y[i, k] = _dtftvalue(B, ks, ν, j)
+    end
+  end
+  y
+end
+
+# estimated time in nanoseconds for the contribution of one bin to one value
+const DTFT_TIME = 18
 
 function _dtftvalue(B, ks, ν::Real, ch)
   T = complex(float(eltype(B)))

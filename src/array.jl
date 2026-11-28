@@ -82,12 +82,17 @@ end
 steering(rxpos::AbstractVector, c, θ) = steering(collect(rxpos'), c, θ)
 
 """
-    beamform(s, sd; fs=framerate(s))
+    beamform(s, sd; fs=framerate(s), threads=nothing)
 
 Broadband time-domain delay-and-sum beamformer. Takes in passband or baseband
 signals `s` and produces beamformer output for all directions specified by the
 steering delays `sd`. The beamformer output is a timeseries signal for each
 steering direction.
+
+By default, threads are used when the job is large enough to benefit. Set
+`threads=false` to keep the computation on the calling thread, for example when
+the other threads are reserved for other work, or `threads=true` to use threads
+whatever the size of the job. The output does not depend on the use of threads.
 
 # Example:
 ```julia-repl
@@ -98,14 +103,12 @@ SampledSignal @ 44100.0 Hz, 44100×181 Array{Complex{Float64},2}:
   ⋮
 ```
 """
-function beamform(s, sd; fs=framerate(s))
-  ndir = size(sd, 2)
-  bfo = zeros(eltype(s), (nframes(s), ndir))
-  for k ∈ 1:ndir
-    for j ∈ 1:nchannels(s)
-      @views bfo[:, k] .+= padded(s[:, j], 0; delay=round(Int, -sd[j, k] * fs))
-    end
-  end
+function beamform(s, sd; fs=framerate(s), threads=nothing)
+  x = _cpu(samples(s))
+  delays = _cpu(sd)
+  bfo = zeros(eltype(x), nframes(x), size(delays, 2))
+  threaded = _usethreads(threads, 0.08 * length(bfo) * nchannels(x))
+  _foreach(k -> _delaysum!(bfo, x, delays, fs, k), axes(delays, 2), threaded)
   signal(bfo, fs)
 end
 
@@ -150,8 +153,8 @@ julia> bfo = beamform([x x x x], 100.0, 4096, sd; method=Capon(0.1))
 function beamform(s, f, n, sd; fs=framerate(s), method=Bartlett())
   s̃ = n > 1 ? goertzel(s, f, n; fs=fs) : signal(s, fs)
   diff([extrema(abs.(sd))...])[1] > 5 / framerate(s̃) && @warn "Narrowband assumption not met, try increasing n"
-  R = samples(s̃)' * samples(s̃)
-  sv = Complex{_realtype(s)}.(cis.(2π * f * sd))
+  R = _cpu(samples(s̃)' * samples(s̃))
+  sv = Complex{_realtype(s)}.(cis.(2π * f * _cpu(sd)))
   beamformer(method, R, sv)
 end
 
@@ -183,6 +186,17 @@ function beamformer(opt::Music, R, sv)
 end
 
 ### helpers
+
+# adds the channels of `x`, delayed for steering direction `k`, to column `k` of `bfo`
+function _delaysum!(bfo, x, sd, fs, k)
+  n = size(bfo, 1)
+  for j ∈ 1:nchannels(x)
+    δ = round(Int, -sd[j, k] * fs)
+    lo = max(1, 1 + δ)
+    hi = min(n, n + δ)
+    @views bfo[lo:hi, k] .+= x[lo-δ:hi-δ, j]
+  end
+end
 
 function _coordinates(rxpos)
   p = rxpos .- sum(rxpos; dims=2) ./ size(rxpos, 2)

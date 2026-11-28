@@ -21,6 +21,7 @@ While this package works with most array-like data types, it uses the [`SignalBa
 - [Random noise generation](@ref)
 - [Plot recipes](@ref)
 - [Interactive plotting](@ref)
+- [Threads & GPUs](@ref)
 
 ### Quick links
 
