@@ -1560,6 +1560,14 @@ function test_threads()
     th -> upconvert(xc, 4, 2000.0; threads=th), th -> upconvert(xc[:,1], 4, 2000.0; threads=th),
     th -> downconvert(x3, 4, 1000.0; threads=th), th -> downconvert(x, 4, 1000.0; threads=th),
     th -> beamform(x3, sd; threads=th),
+    th -> filtfilt(lpf, x3; threads=th), th -> filtfilt(lpf, x; threads=th), th -> filtfilt([1.0, 0.5], [1.0, -0.3], x3; threads=th),
+    th -> resample(x3, 2; threads=th), th -> resample(x3, 3//2; threads=th), th -> resample(x3, 0.37; threads=th), th -> resample(x, 2; threads=th),
+    th -> resample(x3, 1//4, lpf; threads=th), th -> resample(x3, 2, view(lpf, :); threads=th),
+    th -> demon(x3; threads=th), th -> demon(x3; method=:fir, downsample=10, threads=th), th -> demon(x3; method=:mean, threads=th),
+    th -> demon(x; threads=th), th -> demon(x3; downsample=1, threads=th),
+    th -> goertzel(x3, 1000.0, 64; threads=th), th -> goertzel(x3, 1000.0; threads=th), th -> goertzel(x, 1000.0, 64; threads=th),
+    th -> delay(x3, 2.5; threads=th), th -> delay(x, -1.25; threads=th), th -> delay(x3, 3; threads=th), th -> delay(x, 0.2ms; threads=th),
+    th -> delay(complex.(x3), 0.5; threads=th),
     th -> analytic(x3; threads=th), th -> analytic(x; threads=th), th -> analytic(samples(x3); threads=th),
     th -> filt(lpf, x3; threads=th), th -> filt(lpf, x; threads=th), th -> filt(lpf, complex.(x3); threads=th),
     th -> filt([1.0, 0.5], [1.0, -0.3], x3; threads=th), th -> filt([1.0, 0.5], [1.0, -0.3], x; threads=th), th -> filt([1.0, 0.5], 2.0, x3; threads=th),
@@ -1780,6 +1788,9 @@ function test_inference()
   @inferred pll(x2, 1000.0; threads=true); @inferred mfilter(r, x2; threads=true); @inferred mfilter(r, x; threads=false); @inferred mfilter(r, x; threads=true); @inferred findsignal(r, x, 2; threads=true)
   @inferred upconvert(hcat(xc, xc), 8, 2000.0; threads=true); @inferred downconvert(x2, 4, 1000.0; threads=true)
   @inferred mseq((1, 3)); @inferred mseq([2, 5])
+  @inferred filtfilt(lpf, x2; threads=true); @inferred resample(x2, 2; threads=true); @inferred resample(x2, 3//2; threads=true)
+  @inferred resample(x2, 0.37; threads=true); @inferred demon(x2; threads=true); @inferred goertzel(x2, 1000.0, 512; threads=true)
+  @inferred goertzel(x2, 1000.0; threads=true); @inferred delay(x2, 1.5; threads=true); @inferred delay(x, 1.5; threads=true)
   @inferred analytic(x2; threads=true); @inferred analytic(x; threads=true); @inferred filt(lpf, x2; threads=true)
   @inferred filt([1.0, 0.5], [1.0, -0.3], x2; threads=true); @inferred filt([1.0, 0.5], [1.0, -0.3], x2)
   @inferred cw(1000.0, 0.1, 8000.0); @inferred cw(1kHz, 0.1𝓈, 8kHz); @inferred cw(1000.0, 0.1, 8000.0; window=hamming)

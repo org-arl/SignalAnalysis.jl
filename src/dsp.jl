@@ -158,40 +158,50 @@ $(SIGNATURES)
 Estimates DEMON spectrum. The output is highpass filtered with a `cutoff`
 frequency and downsampled. Supported downsampling methods are `:rms` (default),
 `:mean` and `:fir`.
+
+For a multichannel signal, the channels are by default processed on several
+threads when the job is large enough to benefit. Set `threads=false` to stay on
+the calling thread, or `threads=true` to use threads whatever the size of the job.
 """
-function demon(x; fs=framerate(x), downsample=250, method=:rms, cutoff=1.0)
-  local y
-  T = _realtype(x)
+function demon(x; fs=framerate(x), downsample=250, method=:rms, cutoff=1.0, threads=nothing)
+  x̄ = samples(x)
+  T = _realtype(x̄)
   fs_out = fs / downsample
-  for k = 1:size(x,2)
-    if downsample == 1
-      y1 = abs.(hilbert(x[:,k]))
-    elseif method == :rms
-      y1 = sqrt.(mean.(Periodograms.arraysplit(abs2.(hilbert(x[:,k])), downsample, 0)))
-    elseif method == :mean
-      y1 = mean.(Periodograms.arraysplit(abs.(hilbert(x[:,k])), downsample, 0))
-    elseif method == :fir
-      aaf = fir(T, 127, 0, 0.48fs_out; fs=fs)
-      y1 = filtfilt(aaf, abs.(hilbert(x[:,k])))[1:downsample:end]
-    else
-      throw(ArgumentError("Unknown method"))
-    end
-    if k == 1
-      y = zeros(T, length(y1), size(x,2))
-    end
-    y[:,k] .= y1
-  end
+  threaded = !_isgpu(x̄) && _usethreads(threads, 15 * length(x̄))
+  envelope = k -> _envelope(T, x̄[:, k], fs, downsample, method)
+  y = stack(threaded ? _tmap(envelope, axes(x̄, 2)) : map(envelope, axes(x̄, 2)))
   maxflen = length(y)÷4
   mod(maxflen, 2) == 0 && (maxflen += 1)
   hpf = fir(T, min(127, maxflen), cutoff; fs=fs_out)
-  signal(filtfilt(hpf, y), fs_out)
+  signal(_filtfilt(hpf, y, threaded), fs_out)
 end
 
-function demon(x::AbstractVector; fs=framerate(x), downsample=250, method=:rms, cutoff=1.0)
+function demon(x::AbstractVector; fs=framerate(x), downsample=250, method=:rms, cutoff=1.0, threads=nothing)
   y = @view samples(x)[:,1:1]
-  z = demon(y, fs=fs, downsample=downsample, method=method, cutoff=cutoff)
+  z = demon(y; fs, downsample, method, cutoff, threads=false)
   signal(dropdims(samples(z), dims=2), framerate(z))
 end
+
+function _envelope(::Type{T}, x, fs, downsample, method) where T
+  if downsample == 1
+    y = abs.(hilbert(x))
+  elseif method == :rms
+    y = sqrt.(mean.(Periodograms.arraysplit(abs2.(hilbert(x)), downsample, 0)))
+  elseif method == :mean
+    y = mean.(Periodograms.arraysplit(abs.(hilbert(x)), downsample, 0))
+  elseif method == :fir
+    aaf = fir(T, 127, 0, 0.48fs / downsample; fs=fs)
+    y = filtfilt(aaf, abs.(hilbert(x)))[1:downsample:end]
+  else
+    throw(ArgumentError("Unknown method"))
+  end
+  convert(Vector{T}, y)
+end
+
+_filtfilt(f, x::AbstractVector, threaded) = filtfilt(f, x)
+_filtfilt(f, x, threaded) = threaded ? stack(_tmap(c -> filtfilt(f, c), eachcol(x))) : filtfilt(f, x)
+_filtfilt(b, a, x::AbstractVector, threaded) = filtfilt(b, a, x)
+_filtfilt(b, a, x, threaded) = threaded ? stack(_tmap(c -> filtfilt(b, a, c), eachcol(x))) : filtfilt(b, a, x)
 
 """
 $(SIGNATURES)
@@ -244,7 +254,7 @@ function downconvert(s::AbstractMatrix, sps, fc, pulseshape=rrcosfir(_realtype(s
 end
 
 function _mapchannels(f, s, threaded)
-  ys = threaded ? _tmap(f, eachcol(s)) : map(f, eachcol(s))
+  ys = threaded && !_isgpu(samples(s)) ? _tmap(f, eachcol(s)) : map(f, eachcol(s))
   y = stack(samples, ys)
   first(ys) isa SampledSignal ? signal(y, framerate(first(ys))) : y
 end
@@ -483,12 +493,16 @@ detect a frequency.
 
 When a block size `n` is specified, the Goertzel algorithm in applied to
 blocks of data from the original time series.
+
+For a multichannel signal, the channels are by default processed on several
+threads when the job is large enough to benefit. Set `threads=false` to stay on
+the calling thread, or `threads=true` to use threads whatever the size of the job.
 """
-function goertzel(x::AbstractVector, f, n; fs=framerate(x))
+function goertzel(x::AbstractVector, f, n; fs=framerate(x), threads=nothing)
   signal(map(x1 -> goertzel(x1, f; fs=fs), partition(x, n)), fs / n)
 end
 
-function goertzel(x::AbstractVector, f; fs=framerate(x))
+function goertzel(x::AbstractVector, f; fs=framerate(x), threads=nothing)
   n = length(x)
   m = inHz(f) / (inHz(fs) / n)
   ω₀ = 2π * m / n
@@ -503,11 +517,16 @@ function goertzel(x::AbstractVector, f; fs=framerate(x))
   complex(_realtype(x))(w0 - cis(-ω₀) * w1)
 end
 
-function goertzel(x::AbstractMatrix, f, n; fs=framerate(x))
-  signal(stack(j -> samples(goertzel(x[:, j], f, n; fs=fs)), 1:nchannels(x)), fs / n)
+function goertzel(x::AbstractMatrix, f, n; fs=framerate(x), threads=nothing)
+  g = j -> samples(goertzel(x[:, j], f, n; fs=fs))
+  threaded = !_isgpu(samples(x)) && _usethreads(threads, 2 * length(x))
+  signal(stack(threaded ? _tmap(g, 1:nchannels(x)) : map(g, 1:nchannels(x))), fs / n)
 end
 
-goertzel(x::AbstractMatrix, f; fs=framerate(x)) = [goertzel(x[:, j], f; fs=fs) for j ∈ 1:nchannels(x)]
+function goertzel(x::AbstractMatrix, f; fs=framerate(x), threads=nothing)
+  g = j -> goertzel(x[:, j], f; fs=fs)
+  !_isgpu(samples(x)) && _usethreads(threads, 2 * length(x)) ? _tmap(g, 1:nchannels(x)) : map(g, 1:nchannels(x))
+end
 
 """
 $(SIGNATURES)
@@ -522,7 +541,7 @@ the calling thread, or `threads=true` to use threads whatever the size of the jo
 function pll(x::AbstractVecOrMat, fc=0.0, bandwidth=1e-3; fs=framerate(x), threads=nothing)
   x̄ = samples(x)
   y = similar(x̄, complex(float(eltype(x̄))), size(x̄))
-  threaded = nchannels(x̄) > 1 && _usethreads(threads, 50 * length(x̄))
+  threaded = nchannels(x̄) > 1 && !_isgpu(x̄) && _usethreads(threads, 50 * length(x̄))
   _foreach(k -> _pll!(y, x̄, k, inHz(fc), bandwidth, inHz(fs)), 1:nchannels(x̄), threaded)
   signal(y, inHz(fs))
 end
@@ -561,18 +580,36 @@ _sfilt(b, a, x::AbstractVector, threads) = signal(filt(b, a, samples(x)), framer
 
 function _sfilt(b, a, x, threads)
   x̄ = samples(x)
-  _usethreads(threads, 10 * length(x̄)) || return signal(filt(b, a, x̄), framerate(x))
+  !_isgpu(x̄) && _usethreads(threads, 10 * length(x̄)) || return signal(filt(b, a, x̄), framerate(x))
   signal(stack(_tmap(c -> filt(b, a, c), eachcol(x̄))), framerate(x))
 end
-_sfiltfilt(f, x) = signal(filtfilt(f, samples(x)), framerate(x))
-_sfiltfilt(b, a, x) = signal(filtfilt(b, a, samples(x)), framerate(x))
-_sresample(x, rate) = _sresample(x, rate, _realtype(x).(resample_filter(rate)))
+function _sfiltfilt(f, x, threads)
+  x̄ = samples(x)
+  signal(_filtfilt(f, x̄, !_isgpu(x̄) && _usethreads(threads, 4 * length(x̄))), framerate(x))
+end
+
+function _sfiltfilt(b, a, x, threads)
+  x̄ = samples(x)
+  signal(_filtfilt(b, a, x̄, !_isgpu(x̄) && _usethreads(threads, 4 * length(x̄))), framerate(x))
+end
+
+_sresample(x, rate, threads) = _sresample(x, rate, _realtype(x).(resample_filter(rate)), threads)
+
+function _sresample(x, rate, coef, threads)
+  x̄ = samples(x)
+  threaded = x̄ isa AbstractMatrix && !_isgpu(x̄) && _usethreads(threads, 5 * (1 + rate) * length(x̄))
+  signal(_resample(x̄, rate, coef, threaded), rate * framerate(x))
+end
 
 # the result type is asserted, since DSP.resample cannot infer it for rational rates
-function _sresample(x, rate, coef)
-  x̄ = samples(x)
-  y = resample(x̄, rate, coef; dims=1)::Array{promote_type(eltype(x̄), eltype(coef)),ndims(x̄)}
-  signal(y, rate * framerate(x))
+function _resample(x::AbstractVector, rate, coef, threaded)
+  resample(x, rate, coef)::Vector{promote_type(eltype(x), eltype(coef))}
+end
+
+function _resample(x, rate, coef, threaded)
+  T = promote_type(eltype(x), eltype(coef))
+  threaded || return resample(x, rate, coef; dims=1)::Matrix{T}
+  stack(_tmap(c -> resample(c, rate, coef)::Vector{T}, eachcol(x)))::Matrix{T}
 end
 
 """
@@ -594,29 +631,40 @@ function DSP.filt(b::AbstractVector{<:Number}, a::Union{Number,AbstractVector}, 
 end
 
 """
-    filtfilt(f, x::SampledSignal)
-    filtfilt(b, a, x::SampledSignal)
+    filtfilt(f, x::SampledSignal; threads=nothing)
+    filtfilt(b, a, x::SampledSignal; threads=nothing)
 
 Same as [`filtfilt`](https://docs.juliadsp.org/stable/filters/#DSP.Filters.filtfilt),
 but retains sampling rate information. The signal and the filter are promoted to
 a common type.
+
+For a multichannel signal, the channels are by default processed on several
+threads when the job is large enough to benefit. Set `threads=false` to stay on
+the calling thread, or `threads=true` to use threads whatever the size of the job.
 """
-DSP.Filters.filtfilt(f::AbstractVector{<:Number}, x::SampledSignal) = _sfiltfilt(f, x)
-DSP.Filters.filtfilt(b::AbstractVector{<:Number}, a::AbstractVector{<:Number}, x::SampledSignal) = _sfiltfilt(b, a, x)
+DSP.Filters.filtfilt(f::AbstractVector{<:Number}, x::SampledSignal; threads=nothing) = _sfiltfilt(f, x, threads)
+
+function DSP.Filters.filtfilt(b::AbstractVector{<:Number}, a::AbstractVector{<:Number}, x::SampledSignal; threads=nothing)
+  _sfiltfilt(b, a, x, threads)
+end
 
 """
-    resample(x::SampledSignal, rate[, coef])
+    resample(x::SampledSignal, rate[, coef]; threads=nothing)
 
 Same as [`resample`](https://docs.juliadsp.org/stable/filters/#DSP.Filters.resample),
 but correctly handles sampling rate conversion. Without `coef`, the filter has the
 precision of the signal. The signal and a given `coef` are promoted to a common type.
+
+For a multichannel signal, the channels are by default processed on several
+threads when the job is large enough to benefit. Set `threads=false` to stay on
+the calling thread, or `threads=true` to use threads whatever the size of the job.
 """
-DSP.Filters.resample(x::SampledSignal, rate::Union{Integer,Rational}) = _sresample(x, rate)
-DSP.Filters.resample(x::SampledSignal, rate::Union{Integer,Rational}, coef::Vector) = _sresample(x, rate, coef)
-DSP.Filters.resample(x::SampledSignal, rate::Union{Integer,Rational}, coef::AbstractVector) = _sresample(x, rate, collect(coef))
-DSP.Filters.resample(x::SampledSignal, rate::AbstractFloat) = _sresample(x, rate)
-DSP.Filters.resample(x::SampledSignal, rate::AbstractFloat, coef::Vector) = _sresample(x, rate, coef)
-DSP.Filters.resample(x::SampledSignal, rate::AbstractFloat, coef::AbstractVector) = _sresample(x, rate, collect(coef))
+DSP.Filters.resample(x::SampledSignal, rate::Union{Integer,Rational}; threads=nothing) = _sresample(x, rate, threads)
+DSP.Filters.resample(x::SampledSignal, rate::Union{Integer,Rational}, coef::Vector; threads=nothing) = _sresample(x, rate, coef, threads)
+DSP.Filters.resample(x::SampledSignal, rate::Union{Integer,Rational}, coef::AbstractVector; threads=nothing) = _sresample(x, rate, collect(coef), threads)
+DSP.Filters.resample(x::SampledSignal, rate::AbstractFloat; threads=nothing) = _sresample(x, rate, threads)
+DSP.Filters.resample(x::SampledSignal, rate::AbstractFloat, coef::Vector; threads=nothing) = _sresample(x, rate, coef, threads)
+DSP.Filters.resample(x::SampledSignal, rate::AbstractFloat, coef::AbstractVector; threads=nothing) = _sresample(x, rate, collect(coef), threads)
 
 """
 $(SIGNATURES)
@@ -783,7 +831,7 @@ function whiten(x::AbstractVector; nfft, noverlap, window=nothing, γ=1)
 end
 
 """
-    delay!(x, v)
+    delay!(x, v; threads=nothing)
 
 Delay signal `x` by `v` units. The delay may be specified in samples or in time
 units (e.g. 2.3𝓈). Delays may be negative, and may be a fractional number of
@@ -795,6 +843,10 @@ Fractional delays use the same band-limited interpolation as evaluating a signal
 at a time (see [`SampledSignal`](@ref)), so a signal `s` delayed by `τ` seconds
 has the value `s(t - τ)` at every sample time `t`. Frequencies above about 90% of
 the Nyquist frequency are attenuated.
+
+By default, a fractional delay is computed on several threads when the signal is
+large enough to benefit. Set `threads=false` to stay on the calling thread, or
+`threads=true` to use threads whatever the size of the signal.
 
 # Examples:
 ```julia-repl
@@ -831,14 +883,14 @@ SampledSignal @ 10.0 Hz, 5-element Vector{Float64}:
  -0.06009907434381305
 ```
 """
-function delay!(x, n::Integer)
+function delay!(x, n::Integer; threads=nothing)
   for j ∈ axes(x, 2)
     _shift!(view(x, :, j), n)
   end
   x
 end
 
-function delay!(x, v::Real)
+function delay!(x, v::Real; threads=nothing)
   if isnan(v)
     x .= _nanvalue(eltype(x))
     return x
@@ -850,25 +902,29 @@ function delay!(x, v::Real)
   vi = floor(Int, v)
   v == vi && return delay!(x, vi)
   w = _sincweights(real(float(eltype(x))), 1 - (v - vi))
+  threaded = !_isgpu(samples(x)) && _usethreads(threads, 15 * length(x))
+  blocks = _chunks(axes(x, 1), threaded ? Threads.nthreads() : 1)
   for j ∈ axes(x, 2)
     c = view(x, :, j)
     p = padded(copy(samples(c)))
-    for i ∈ eachindex(c)
-      c[i] = _sincsum(p, i - vi - 1, w, 1)
+    _foreach(blocks, threaded) do block
+      for i ∈ block
+        c[i] = _sincsum(p, i - vi - 1, w, 1)
+      end
     end
   end
   x
 end
 
-delay!(x, t::Units.Unitful.Time) = delay!(x, inseconds(t) * framerate(x))
+delay!(x, t::Units.Unitful.Time; threads=nothing) = delay!(x, inseconds(t) * framerate(x); threads)
 
 """
-    delay(x, v)
+    delay(x, v; threads=nothing)
 
 Create a delayed version of signal `x` with `v` units of delay.
 See [`delay!`](@ref) for details.
 """
-delay(x, v) = delay!(copy(x), v)
+delay(x, v; threads=nothing) = delay!(copy(x), v; threads)
 
 function _shift!(x, n)
   if n > length(x) || n < -length(x)
