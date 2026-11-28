@@ -54,14 +54,18 @@ The functions fall into three groups.
 
 Functions in the second group work because a Metal array shares its memory with the CPU, or because they copy the data to the CPU. They are no faster than with an ordinary array, and some return an ordinary array. For the unsupported functions, copy the data to the CPU first, with `signal(Array(samples(x)), framerate(x))`.
 
-The GPU pays off for large multichannel signals. The times below are for single-precision signals on an Apple M4 Max, with the CPU using 16 threads.
+The GPU pays off for long or multichannel signals. The times below are for single-precision signals on an Apple M4 Max, with the CPU using 16 threads. The reference signal and the FIR filter have 1,000 samples.
 
 | Job | CPU | GPU |
 |:---|---:|---:|
-| `mfilter`, 1,000-sample reference, 1 million samples × 8 channels | 7 ms | 5 ms |
-| `mfilter`, 1,000-sample reference, 1 million samples × 32 channels | 53 ms | 21 ms |
-| `mfilter`, 1,000-sample reference, 4 million samples × 1 channel | 3 ms | 6 ms |
+| `analytic`, 4 million samples × 1 channel | 42 ms | 4 ms |
+| `analytic`, 1 million samples × 8 channels | 14 ms | 9 ms |
+| `mfilter`, 4 million samples × 1 channel | 3 ms | 5 ms |
+| `mfilter`, 1 million samples × 8 channels | 9 ms | 5 ms |
+| `mfilter`, 1 million samples × 32 channels | 48 ms | 21 ms |
+| `filt`, 4 million samples × 1 channel | 10 ms | 5 ms |
+| `filt`, 1 million samples × 8 channels | 4 ms | 5 ms |
 
-For a single channel or a short signal, the CPU is as fast or faster. Copying a signal to the GPU and the result back takes about as long as the computation itself, so the GPU helps most when several steps are chained on it. Time-domain beamforming is no faster on the GPU than on the CPU.
+For signals of 100,000 samples or fewer, the CPU is as fast or faster. Copying a signal to the GPU and the result back takes about as long as the computation itself, so the GPU helps most when several steps are chained on it. Time-domain beamforming is no faster on the GPU, so it is computed on the CPU.
 
 Other GPU array types, such as those of `CUDA.jl`, take the same code paths, but have not been tested. On a GPU that does not share its memory with the CPU, many functions of the second group are likely to fail or to be very slow.
