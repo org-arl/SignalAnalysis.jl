@@ -18,14 +18,15 @@ The size at which threads start to help differs between machines, so the default
 |:---|:---|
 | [`beamform`](@ref) (time domain) | steering directions |
 | [`mfilter`](@ref), [`findsignal`](@ref) | channels, and blocks of a long channel |
-| [`pll`](@ref), [`upconvert`](@ref), [`downconvert`](@ref), [`analytic`](@ref), `filt` | channels |
+| [`pll`](@ref), [`upconvert`](@ref), [`downconvert`](@ref), [`analytic`](@ref), [`demon`](@ref), [`goertzel`](@ref), `filt`, `filtfilt`, `resample` | channels |
+| [`delay`](@ref) by a fraction of a sample | samples |
 | [`tfd`](@ref) with [`Wigner`](@ref) | time instants |
 | `x(t)` for a signal `x` and a vector of times `t` | times |
 | `X(f)` for a spectrum `X` and a vector of frequencies `f` | frequencies |
 
 On a machine with 16 threads, large jobs run 4 to 10 times faster than on one thread. The output does not depend on the use of threads, except for `mfilter` and `findsignal`, where it may differ in the last few digits.
 
-A single channel is not split between threads by `pll`, `upconvert`, `downconvert`, `analytic` or `filt`.
+Only `mfilter`, `findsignal`, `delay`, the `Wigner` distribution and the evaluation of signals and spectra split a single channel between threads.
 
 ### Single precision
 
