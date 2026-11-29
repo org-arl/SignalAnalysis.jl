@@ -33,7 +33,6 @@ function test_metal()
       @test onmetal(s -> filt(lpf, s), s) ≈ filt(lpf, s) rtol=1e-4
       @test onmetal(s -> downconvert(s, 1, 1000), s) ≈ downconvert(s, 1, 1000) rtol=1e-4
       @test onmetal(s -> downconvert(s, 4, 1000, nothing), s) ≈ downconvert(s, 4, 1000, nothing) rtol=1e-4
-      @test onmetal(removedc, s) ≈ removedc(s) rtol=1e-4
       @test onmetal(s -> s .* 2 .+ 1, s) ≈ s .* 2 .+ 1
       @test onmetal(fft, s) ≈ fft(s) rtol=1e-4
       @test onmetal(rfft, s) ≈ rfft(s) rtol=1e-4
@@ -61,6 +60,7 @@ function test_metal()
       @test onmetal(s -> resample(s, 3//2), s; gpuresult=false) ≈ resample(s, 3//2) rtol=1e-4
       @test onmetal(s -> downconvert(s, 4, 1000), s; gpuresult=false) ≈ downconvert(s, 4, 1000) rtol=1e-4
       @test onmetal(s -> pll(s, 1000), s) ≈ pll(s, 1000) rtol=1e-4
+      @test onmetal(removedc, s) ≈ removedc(s) rtol=1e-4
       @test onmetal(s -> delay(s, 2.5), s) ≈ delay(s, 2.5) rtol=1e-4
       @test onmetal(s -> delay(s, 3), s) ≈ delay(s, 3)
       @test onmetal(s -> filtfilt(lpf, s), s) ≈ filtfilt(lpf, s) rtol=1e-4
@@ -78,6 +78,8 @@ function test_metal()
     @test gpu(x)([0.01, 0.02]) ≈ x([0.01, 0.02]) rtol=1e-4
     @test fft(gpu(x))([100.0, 200.0]) ≈ fft(x)([100.0, 200.0]) rtol=1e-4
     @test power(tfd(gpu(x), Spectrogram())) ≈ power(tfd(x, Spectrogram())) rtol=1e-4
+    @test power(tfd(gpu(x)[1:128], Wigner())) ≈ power(tfd(x[1:128], Wigner())) rtol=1e-4
+    @test power(tfd(gpu(x)[1:128], Wigner(method=:CM1980))) ≈ power(tfd(x[1:128], Wigner(method=:CM1980))) rtol=1e-4
     sd = Float32.(steering(0.1 .* (0:2), 1500.0, range(0, π; length=7)))
     @test beamform(gpu(x2), 1000, 64, sd) ≈ beamform(x2, 1000, 64, sd) rtol=1e-3
     c = chirp(Float32, 1000, 3000, 0.02, 8000)
@@ -90,14 +92,9 @@ function test_metal()
     @test a.amplitude ≈ b.amplitude rtol=1e-4
   end
 
-  @testset "not supported" begin
-    @test_throws ArgumentError beamform(gpu(x2), zeros(Float32, 3, 4))
+  @testset "guarded against wrong results" begin
     @test_throws ArgumentError ifrequency(gpu(x))
-    @test_throws ArgumentError tfd(gpu(x), Wigner())
-    @test_throws ArgumentError findsignal(r, gpu(x), 1; prominence=0.5)
-    @test_throws ArgumentError demon(gpu(x))
-    @test_throws ArgumentError decompose(r, gpu(x))
-    @test_throws ArgumentError istft(mtl(ones(ComplexF32, 33, 4)); nfft=64, noverlap=0)
+    @test_throws ArgumentError ifrequency(gpu(x2))
   end
 
 end
