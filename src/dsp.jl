@@ -164,25 +164,28 @@ threads when the job is large enough to benefit. Set `threads=false` to stay on
 the calling thread, or `threads=true` to use threads whatever the size of the job.
 """
 function demon(x; fs=framerate(x), downsample=250, method=:rms, cutoff=1.0, threads=nothing)
-  x̄ = samples(x)
-  T = _realtype(x̄)
+  _demon(samples(x), fs, downsample, method, cutoff, threads)
+end
+
+function demon(x::AbstractVector; fs=framerate(x), downsample=250, method=:rms, cutoff=1.0, threads=nothing)
+  z = _demon(reshape(samples(x), :, 1), fs, downsample, method, cutoff, false)
+  signal(dropdims(samples(z), dims=2), framerate(z))
+end
+
+function _demon(x, fs, downsample, method, cutoff, threads)
+  T = _realtype(x)
   fs_out = fs / downsample
-  threaded = !_isgpu(x̄) && _usethreads(threads, 15 * length(x̄))
-  envelope = k -> _envelope(T, x̄[:, k], fs, downsample, method)
-  y = stack(threaded ? _tmap(envelope, axes(x̄, 2)) : map(envelope, axes(x̄, 2)))
+  threaded = !_isgpu(x) && _usethreads(threads, 15 * length(x))
+  envelope = k -> _envelope(x[:, k], fs, downsample, method)
+  y = stack(threaded ? _tmap(envelope, axes(x, 2)) : map(envelope, axes(x, 2)))
   maxflen = length(y)÷4
   mod(maxflen, 2) == 0 && (maxflen += 1)
   hpf = fir(T, min(127, maxflen), cutoff; fs=fs_out)
   signal(_filtfilt(hpf, y, threaded), fs_out)
 end
 
-function demon(x::AbstractVector; fs=framerate(x), downsample=250, method=:rms, cutoff=1.0, threads=nothing)
-  y = @view samples(x)[:,1:1]
-  z = demon(y; fs, downsample, method, cutoff, threads=false)
-  signal(dropdims(samples(z), dims=2), framerate(z))
-end
-
-function _envelope(::Type{T}, x, fs, downsample, method) where T
+function _envelope(x, fs, downsample, method)
+  T = _realtype(x)
   if downsample == 1
     y = abs.(hilbert(x))
   elseif method == :rms
@@ -609,7 +612,7 @@ end
 function _resample(x, rate, coef, threaded)
   T = promote_type(eltype(x), eltype(coef))
   threaded || return resample(x, rate, coef; dims=1)::Matrix{T}
-  stack(_tmap(c -> resample(c, rate, coef)::Vector{T}, eachcol(x)))::Matrix{T}
+  stack(_tmap(c -> _resample(c, rate, coef, false), eachcol(x)))::Matrix{T}
 end
 
 """
