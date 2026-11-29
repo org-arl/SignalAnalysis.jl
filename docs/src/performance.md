@@ -67,6 +67,6 @@ The GPU pays off for long or multichannel signals. The times below are for singl
 | `filt`, 4 million samples × 1 channel | 10 ms | 5 ms |
 | `filt`, 1 million samples × 8 channels | 4 ms | 5 ms |
 
-For signals of 100,000 samples or fewer, the CPU is as fast or faster. Copying a signal to the GPU and the result back takes about as long as the computation itself, so the GPU helps most when several steps are chained on it. Time-domain beamforming is no faster on the GPU, so it is computed on the CPU.
+For signals of 100,000 samples or fewer, the CPU is as fast or faster. No transfer between the CPU and the GPU is needed on Apple silicon, since they share memory. `mtl(x)` and `Array(y)` make a copy, which takes 2 ms and 0.7 ms for 32 MB of data. `unsafe_wrap(MtlArray, x)` and `unsafe_wrap(Array, y)` instead give a GPU or CPU array on the same memory, at no cost. The original array must then be kept alive for as long as the wrapper is in use. Time-domain beamforming is no faster on the GPU, so it is computed on the CPU.
 
 Other GPU array types, such as those of `CUDA.jl`, take the same code paths, but have not been tested. On a GPU that does not share its memory with the CPU, many functions of the second group are likely to fail or to be very slow.
