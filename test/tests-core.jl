@@ -1529,6 +1529,12 @@ function test_tfa()
   @test size(power(tfd(x[1:0], Wigner()))) == (1, 0)
   @test vec(sum(power(tfd(xc, Wigner())); dims=1)) ≈ 200 .* abs2.(xc) ./ √(2π)
   @test vec(sum(power(tfd(xc, Wigner(nfft=63))); dims=1)) ≈ 63 .* abs2.(xc) ./ √(2π)
+  x̂ = repeat(samples(xc); inner=2)
+  for nfft ∈ (8, 9, 63, 64)
+    lags(j) = -min(2j-2, 201-2j, (nfft-1)÷2):min(2j-2, 201-2j, (nfft-1)÷2)
+    p = [real(sum(x̂[2j-1+k] * conj(x̂[2j-1-k]) * cispi(-2 * (r-1-nfft÷2) * k / nfft) for k ∈ lags(j))) / √(2π) for r ∈ 1:nfft, j ∈ 1:100]
+    @test power(tfd(xc, Wigner(nfft=nfft))) ≈ p
+  end
   y = tfd(cw(1010.0, 0.032, 8000.0), Wigner())
   @test freq(y)[[321, 322]] == [1000.0, 1015.625]
   @test all(>(50), power(y)[[321, 322], 128])
@@ -1633,6 +1639,17 @@ function test_gpu()
   @test typeof(bfo) == typeof(beamform(y, sd))
   @test beamform(analytic(y), 1000, JLArray(sd)) == beamform(analytic(y), 1000, sd)
   @test beamform(analytic(y), 1000, JLArray(sd); method=Capon(0.1)) == beamform(analytic(y), 1000, sd; method=Capon(0.1))
+
+  y = signal(Float32.(x2), 8000)
+  z = resample(signal(JLArray(samples(y)), 8000), 3//2)
+  @test z == resample(y, 3//2)
+  @test typeof(z) == typeof(resample(y, 3//2))
+  @test resample(signal(JLArray(x), 8000), 2; threads=true) == resample(signal(x, 8000), 2)
+  yc = signal(ComplexF32.(xc), 1000)
+  z = upconvert(signal(JLArray(samples(yc)), 1000), 4, 500)
+  @test z == upconvert(yc, 4, 500)
+  @test typeof(z) == typeof(upconvert(yc, 4, 500))
+  @test upconvert(JLArray(samples(yc)[:,1]), 4, 500; fs=1000) == upconvert(samples(yc)[:,1], 4, 500; fs=1000)
 
   fftmfilter(r, s) = SignalAnalysis._fftconv(conj.(reverse(r)), s, length(r):length(r)+size(s, 1)-1)
   for (r1, s) ∈ ((r, x), (r, x2), (rc, xc), (rc, x), (r, xc), (r, x[1:10]))

@@ -221,7 +221,8 @@ function upconvert(s::AbstractVector, sps, fc, pulseshape=rrcosfir(_realtype(s),
   if sps != 1
     pad = cld(length(pulseshape), 2*sps) - 1
     z = zeros(complex(_realtype(s)), pad)
-    s = signal(resample(vcat(z, complex.(s), z), sps, pulseshape), sps*fs)
+    s̄ = _isgpu(samples(s)) ? signal(Array(samples(s)), fs) : s
+    s = signal(resample(vcat(z, complex.(s̄), z), sps, pulseshape), sps*fs)
   else
     s = signal(s, fs)
   end
@@ -599,8 +600,8 @@ end
 _sresample(x, rate, threads) = _sresample(x, rate, _realtype(x).(resample_filter(rate)), threads)
 
 function _sresample(x, rate, coef, threads)
-  x̄ = samples(x)
-  threaded = x̄ isa AbstractMatrix && !_isgpu(x̄) && _usethreads(threads, 5 * (1 + rate) * length(x̄))
+  x̄ = _cpu(samples(x))
+  threaded = x̄ isa AbstractMatrix && _usethreads(threads, 5 * (1 + rate) * length(x̄))
   signal(_resample(x̄, rate, coef, threaded), rate * framerate(x))
 end
 

@@ -119,7 +119,7 @@ function _wigner!(w, x̂, win, nfft, onesided, columns)
   scale = eltype(w)(√(2π))
   for j ∈ columns
     m = 2j - 1
-    kn = min(m - 1, N2 - m, nfft÷2 - 1)
+    kn = min(m - 1, N2 - m, (nfft - 1)÷2)
     fill!(u, 0)
     for k ∈ -kn:kn
       p = x̂[m + k] * conj(x̂[m - k])
