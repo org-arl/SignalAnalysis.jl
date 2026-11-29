@@ -26,7 +26,7 @@ $(SIGNATURES)
 Computes instantaneous frequency of the signal.
 """
 function ifrequency(s; fs=framerate(s))
-  s1 = _cpu(samples(analytic(s)))
+  s1 = analytic(s)
   f1 = _realtype(s1)(inHz(fs)/(2π)) * diff(unwrap(angle.(s1); dims=1); dims=1)
   f2 = similar(samples(f1), float(real(eltype(s))), size(s))
   f2[1,:] = f1[1,:]

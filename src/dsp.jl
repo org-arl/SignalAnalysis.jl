@@ -175,7 +175,7 @@ end
 function _demon(x, fs, downsample, method, cutoff, threads)
   T = _realtype(x)
   fs_out = fs / downsample
-  threaded = !_isgpu(x) && _usethreads(threads, 15 * length(x))
+  threaded = _usethreads(threads, 15 * length(x))
   envelope = k -> _envelope(x[:, k], fs, downsample, method)
   y = stack(threaded ? _tmap(envelope, axes(x, 2)) : map(envelope, axes(x, 2)))
   maxflen = length(y)÷4
@@ -221,8 +221,7 @@ function upconvert(s::AbstractVector, sps, fc, pulseshape=rrcosfir(_realtype(s),
   if sps != 1
     pad = cld(length(pulseshape), 2*sps) - 1
     z = zeros(complex(_realtype(s)), pad)
-    s̄ = _isgpu(samples(s)) ? signal(Array(samples(s)), fs) : s
-    s = signal(resample(vcat(z, complex.(s̄), z), sps, pulseshape), sps*fs)
+    s = signal(resample(vcat(z, complex.(s), z), sps, pulseshape), sps*fs)
   else
     s = signal(s, fs)
   end
@@ -258,7 +257,7 @@ function downconvert(s::AbstractMatrix, sps, fc, pulseshape=rrcosfir(_realtype(s
 end
 
 function _mapchannels(f, s, threaded)
-  ys = threaded && !_isgpu(samples(s)) ? _tmap(f, eachcol(s)) : map(f, eachcol(s))
+  ys = threaded ? _tmap(f, eachcol(s)) : map(f, eachcol(s))
   y = stack(samples, ys)
   first(ys) isa SampledSignal ? signal(y, framerate(first(ys))) : y
 end
@@ -523,13 +522,13 @@ end
 
 function goertzel(x::AbstractMatrix, f, n; fs=framerate(x), threads=nothing)
   g = j -> samples(goertzel(x[:, j], f, n; fs=fs))
-  threaded = !_isgpu(samples(x)) && _usethreads(threads, 2 * length(x))
+  threaded = _usethreads(threads, 2 * length(x))
   signal(stack(threaded ? _tmap(g, 1:nchannels(x)) : map(g, 1:nchannels(x))), fs / n)
 end
 
 function goertzel(x::AbstractMatrix, f; fs=framerate(x), threads=nothing)
   g = j -> goertzel(x[:, j], f; fs=fs)
-  !_isgpu(samples(x)) && _usethreads(threads, 2 * length(x)) ? _tmap(g, 1:nchannels(x)) : map(g, 1:nchannels(x))
+  _usethreads(threads, 2 * length(x)) ? _tmap(g, 1:nchannels(x)) : map(g, 1:nchannels(x))
 end
 
 """
@@ -545,7 +544,7 @@ the calling thread, or `threads=true` to use threads whatever the size of the jo
 function pll(x::AbstractVecOrMat, fc=0.0, bandwidth=1e-3; fs=framerate(x), threads=nothing)
   x̄ = samples(x)
   y = similar(x̄, complex(float(eltype(x̄))), size(x̄))
-  threaded = nchannels(x̄) > 1 && !_isgpu(x̄) && _usethreads(threads, 50 * length(x̄))
+  threaded = nchannels(x̄) > 1 && _usethreads(threads, 50 * length(x̄))
   _foreach(k -> _pll!(y, x̄, k, inHz(fc), bandwidth, inHz(fs)), 1:nchannels(x̄), threaded)
   signal(y, inHz(fs))
 end
@@ -568,13 +567,11 @@ end
 
 function _sfilt(f, x::AbstractVector, threads)
   x̄ = samples(x)
-  _isgpu(x̄) && return signal(_fftconv(f, x̄, eachindex(x̄)), framerate(x))
   signal(conv(f, x̄)[eachindex(x̄)], framerate(x))
 end
 
 function _sfilt(f, x, threads)
   x̄ = samples(x)
-  _isgpu(x̄) && return signal(_fftconv(f, x̄, axes(x̄, 1)), framerate(x))
   g = c -> conv(f, c)[eachindex(c)]
   ys = _usethreads(threads, 2 * length(x̄)) ? _tmap(g, eachcol(x̄)) : map(g, eachcol(x̄))
   signal(stack(ys), framerate(x))
@@ -584,23 +581,23 @@ _sfilt(b, a, x::AbstractVector, threads) = signal(filt(b, a, samples(x)), framer
 
 function _sfilt(b, a, x, threads)
   x̄ = samples(x)
-  !_isgpu(x̄) && _usethreads(threads, 10 * length(x̄)) || return signal(filt(b, a, x̄), framerate(x))
+  _usethreads(threads, 10 * length(x̄)) || return signal(filt(b, a, x̄), framerate(x))
   signal(stack(_tmap(c -> filt(b, a, c), eachcol(x̄))), framerate(x))
 end
 function _sfiltfilt(f, x, threads)
   x̄ = samples(x)
-  signal(_filtfilt(f, x̄, !_isgpu(x̄) && _usethreads(threads, 4 * length(x̄))), framerate(x))
+  signal(_filtfilt(f, x̄, _usethreads(threads, 4 * length(x̄))), framerate(x))
 end
 
 function _sfiltfilt(b, a, x, threads)
   x̄ = samples(x)
-  signal(_filtfilt(b, a, x̄, !_isgpu(x̄) && _usethreads(threads, 4 * length(x̄))), framerate(x))
+  signal(_filtfilt(b, a, x̄, _usethreads(threads, 4 * length(x̄))), framerate(x))
 end
 
 _sresample(x, rate, threads) = _sresample(x, rate, _realtype(x).(resample_filter(rate)), threads)
 
 function _sresample(x, rate, coef, threads)
-  x̄ = _cpu(samples(x))
+  x̄ = samples(x)
   threaded = x̄ isa AbstractMatrix && _usethreads(threads, 5 * (1 + rate) * length(x̄))
   signal(_resample(x̄, rate, coef, threaded), rate * framerate(x))
 end
@@ -685,7 +682,6 @@ function mfilter(r, s::AbstractVector; threads=nothing)
   T = promote_type(eltype(r), eltype(s))
   f = conj.(reverse(convert(AbstractArray{T}, samples(r))))
   s̄ = convert(AbstractArray{T}, samples(s))
-  _isgpu(s̄) && return signal(_fftconv(f, s̄, length(f):length(f)+length(s̄)-1), framerate(s))
   nblocks = _usethreads(threads, length(s̄)) ? clamp(length(s̄) ÷ 8length(f), 1, Threads.nthreads()) : 1
   blocks = _chunks(eachindex(s̄), nblocks)
   ys = nblocks > 1 ? _tmap(b -> _mfilter(f, s̄, b), blocks) : map(b -> _mfilter(f, s̄, b), blocks)
@@ -700,11 +696,6 @@ function _mfilter(f, s, block)
 end
 
 function mfilter(r, s::AbstractMatrix; threads=nothing)
-  if _isgpu(samples(s))
-    issamerate(r, s) || throw(ArgumentError("signals `r` and `s` must have the same sampling rate"))
-    f = conj.(reverse(samples(r)))
-    return signal(_fftconv(f, samples(s), length(f):length(f)+nframes(s)-1), framerate(s))
-  end
   _mapchannels(x -> mfilter(r, x; threads), s, _usethreads(threads, 5 * length(s)))
 end
 
@@ -906,7 +897,7 @@ function delay!(x, v::Real; threads=nothing)
   vi = floor(Int, v)
   v == vi && return delay!(x, vi)
   w = _sincweights(real(float(eltype(x))), 1 - (v - vi))
-  threaded = !_isgpu(samples(x)) && _usethreads(threads, 15 * length(x))
+  threaded = _usethreads(threads, 15 * length(x))
   blocks = _chunks(axes(x, 1), threaded ? Threads.nthreads() : 1)
   for j ∈ axes(x, 2)
     c = view(x, :, j)
@@ -1136,8 +1127,8 @@ end
 function _finetune(r, s, p, finetune)
   i = max(1, minimum(p) - finetune)
   N = nextfastfft(maximum(p) - minimum(p) + length(r) + 2 * finetune)
-  X = fft(vcat(ComplexF64.(Array(r)), zeros(ComplexF64, N - length(r))))
-  S = fft(vcat(ComplexF64.(Array(s[i:min(i+N-1, end)])), zeros(ComplexF64, max(i + N - 1 - length(s), 0))))
+  X = fft(vcat(ComplexF64.(r), zeros(ComplexF64, N - length(r))))
+  S = fft(vcat(ComplexF64.(s[i:min(i+N-1, end)]), zeros(ComplexF64, max(i + N - 1 - length(s), 0))))
   f = fftfreq(N)
   ii = Float64.(p .- i)
   B = Matrix{ComplexF64}(undef, N, length(p))
@@ -1284,7 +1275,7 @@ julia> X = dzt(x, 64)
 function dzt(x::AbstractVector, L::Integer, K::Integer)
   length(x) == L * K || throw(ArgumentError("Length of x must be L * K"))
   X = complex.(permutedims(reshape(x, L, K))) ./ sqrt(_realtype(x)(K))
-  _isgpu(X) ? fft(X, 1) : fft!(X, 1)
+  fft!(X, 1)
 end
 
 function dzt(x::AbstractVector, L::Integer)

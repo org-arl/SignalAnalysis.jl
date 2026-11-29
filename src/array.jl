@@ -104,11 +104,10 @@ SampledSignal @ 44100.0 Hz, 44100×181 Array{Complex{Float64},2}:
 ```
 """
 function beamform(s, sd; fs=framerate(s), threads=nothing)
-  x = _cpu(samples(s))
-  delays = _cpu(sd)
-  bfo = zeros(eltype(x), nframes(x), size(delays, 2))
+  x = samples(s)
+  bfo = zeros(eltype(x), nframes(x), size(sd, 2))
   threaded = _usethreads(threads, 0.08 * length(bfo) * nchannels(x))
-  _foreach(k -> _delaysum!(bfo, x, delays, fs, k), axes(delays, 2), threaded)
+  _foreach(k -> _delaysum!(bfo, x, sd, fs, k), axes(sd, 2), threaded)
   signal(bfo, fs)
 end
 
@@ -153,8 +152,8 @@ julia> bfo = beamform([x x x x], 100.0, 4096, sd; method=Capon(0.1))
 function beamform(s, f, n, sd; fs=framerate(s), method=Bartlett())
   s̃ = n > 1 ? goertzel(s, f, n; fs=fs) : signal(s, fs)
   diff([extrema(abs.(sd))...])[1] > 5 / framerate(s̃) && @warn "Narrowband assumption not met, try increasing n"
-  R = _cpu(samples(s̃)' * samples(s̃))
-  sv = Complex{_realtype(s)}.(cis.(2π * f * _cpu(sd)))
+  R = samples(s̃)' * samples(s̃)
+  sv = Complex{_realtype(s)}.(cis.(2π * f * sd))
   beamformer(method, R, sv)
 end
 

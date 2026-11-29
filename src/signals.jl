@@ -547,48 +547,15 @@ samerateas(x, y) = signal(samples(y), framerate(x))
 
 function _analytic(s, threads)
   x = samples(s)
-  _isgpu(x) && return _fftanalytic(x)
   h = x isa AbstractMatrix && _usethreads(threads, 10 * length(x)) ? stack(_tmap(hilbert, eachcol(x))) : hilbert(x)
   h ./ _sqrt2(h)
 end
-
-# The GPUArraysCore extension adds a method for GPU arrays. Functions that would
-#  otherwise move the data of a GPU array to the CPU use it to choose a method
-#  that keeps the computation on the GPU.
-_isgpu(x) = false
-
-_todevice(ref, x) = _isgpu(ref) ? copyto!(similar(ref, eltype(x), size(x)), x) : x
-_cpu(x) = _isgpu(x) ? Array(x) : x
-
-function _fftanalytic(x)
-  n = size(x, 1)
-  h = zeros(_realtype(x), n)
-  h[1] = 1
-  h[2:(n+1)÷2] .= 2
-  iseven(n) && (h[n÷2+1] = 1)
-  ifft(fft(complex.(x), 1) .* _todevice(x, h), 1) ./ _sqrt2(x)
-end
-
-# samples `r` of the convolution of `h` with each column of `x`
-function _fftconv(h, x, r)
-  n = nextfastfft(size(x, 1) + length(h) - 1)
-  T = float(promote_type(eltype(h), eltype(x)))
-  p = fill!(similar(x, T, n, Base.tail(size(x))...), 0)
-  copyto!(_rows(p, axes(x, 1)), x)
-  q = fill!(similar(x, T, n), 0)
-  copyto!(_rows(q, eachindex(h)), h)
-  T <: Real && return copy(_rows(irfft(rfft(p, 1) .* rfft(q), n, 1), r))
-  copy(_rows(ifft(fft(p, 1) .* fft(q), 1), r))
-end
-
-_rows(x::AbstractVector, r) = view(x, r)
-_rows(x::AbstractMatrix, r) = view(x, r, :)
 
 _sqrt2(x) = sqrt(_realtype(x)(2))
 _realtype(x) = float(real(eltype(x)))
 _astype(::Type{T}, x) where {T<:Complex} = samerateas(x, T.(samples(x)))
 _astype(::Type{T}, x) where {T<:Real} = samerateas(x, T.(real.(samples(x))))
-_carrier(T, f, s) = _todevice(samples(s), Complex{T}.(cis.(2π * inHz(f) * domain(s))))
+_carrier(T, f, s) = Complex{T}.(cis.(2π * inHz(f) * domain(s)))
 
 # estimated time in nanoseconds to interpolate one value
 const SINC_TIME = 700

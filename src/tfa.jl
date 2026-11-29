@@ -89,7 +89,7 @@ function tfd(s, kernel::Wigner; onesided=eltype(s)<:Real, fs=framerate(s), threa
   R = real(T)
   win = kernel.window === nothing ? nothing : R.(kernel.window isa Function ? kernel.window(nfft) : kernel.window)
   w = Matrix{R}(undef, onesided ? nfft÷2+1 : nfft, N)
-  x̂ = convert(Vector{T}, _oversample2(_cpu(samples(s)), kernel.method))
+  x̂ = convert(Vector{T}, _oversample2(samples(s), kernel.method))
   ranges = _chunks(1:N, _usethreads(threads, 5 * nfft * N) ? Threads.nthreads() : 1)
   _foreach(r -> _wigner!(w, x̂, win, nfft, onesided, r), ranges, length(ranges) > 1)
   if kernel.smooth > 1
