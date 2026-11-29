@@ -1651,6 +1651,13 @@ function test_gpu()
   @test typeof(z) == typeof(upconvert(yc, 4, 500))
   @test upconvert(JLArray(samples(yc)[:,1]), 4, 500; fs=1000) == upconvert(samples(yc)[:,1], 4, 500; fs=1000)
 
+  for kernel ∈ (Wigner(), Wigner(method=:CM1980), Wigner(nfft=64, smooth=3, window=hamming, method=:CM1980))
+    z = tfd(signal(JLArray(x[1:100]), 8000), kernel)
+    @test power(z) == power(tfd(signal(x[1:100], 8000), kernel))
+    @test typeof(z) == typeof(tfd(signal(x[1:100], 8000), kernel))
+  end
+  @test power(tfd(signal(JLArray(ComplexF32.(xc[1:100,1])), 1000), Wigner(method=:CM1980))) == power(tfd(signal(ComplexF32.(xc[1:100,1]), 1000), Wigner(method=:CM1980)))
+
   fftmfilter(r, s) = SignalAnalysis._fftconv(conj.(reverse(r)), s, length(r):length(r)+size(s, 1)-1)
   for (r1, s) ∈ ((r, x), (r, x2), (rc, xc), (rc, x), (r, xc), (r, x[1:10]))
     y = fftmfilter(r1, s)
