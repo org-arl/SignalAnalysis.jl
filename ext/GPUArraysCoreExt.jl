@@ -1,7 +1,7 @@
 module GPUArraysCoreExt
 
 using SignalAnalysis
-using SignalAnalysis: Wigner, issamerate, _realtype, _sqrt2
+using SignalAnalysis: issamerate, _realtype, _sqrt2
 using SignalAnalysis.MetaArrays: MetaArray
 using GPUArraysCore: AnyGPUArray
 
@@ -62,26 +62,10 @@ end
 _rows(x::AbstractVector, r) = view(x, r)
 _rows(x::AbstractMatrix, r) = view(x, r, :)
 
-### not supported on a GPU
-
-function _unsupported(name)
-  throw(ArgumentError("$name does not support GPU arrays; copy the data to the CPU first, " *
+# phase unwrapping gives wrong values for GPU arrays, without an error
+function SignalAnalysis.ifrequency(s::GPUArrayOrSignal; kwargs...)
+  throw(ArgumentError("ifrequency does not support GPU arrays; copy the data to the CPU first, " *
     "e.g. signal(Array(samples(x)), framerate(x))"))
-end
-
-SignalAnalysis.beamform(s::GPUArrayOrSignal, sd; kwargs...) = _unsupported("time-domain beamform")
-SignalAnalysis.ifrequency(s::GPUArrayOrSignal; kwargs...) = _unsupported("ifrequency")
-SignalAnalysis.tfd(s::GPUArrayOrSignal, kernel::Wigner; kwargs...) = _unsupported("tfd with a Wigner kernel")
-SignalAnalysis.demon(x::GPUArrayOrSignal{1}; kwargs...) = _unsupported("demon")
-SignalAnalysis.demon(x::GPUArrayOrSignal{2}; kwargs...) = _unsupported("demon")
-SignalAnalysis.decompose(r::AbstractVector, x::GPUArrayOrSignal{1}, n=0; kwargs...) = _unsupported("decompose")
-SignalAnalysis.istft(T::Type{<:Real}, X::AnyGPUArray{<:Complex,2}; kwargs...) = _unsupported("istft")
-SignalAnalysis.istft(T::Type{<:Complex}, X::AnyGPUArray{<:Complex,2}; kwargs...) = _unsupported("istft")
-SignalAnalysis.istft(X::AnyGPUArray{<:Complex,2}; kwargs...) = _unsupported("istft")
-
-function SignalAnalysis._finetune(r, s::AnyGPUArray, p, finetune)
-  throw(ArgumentError("findsignal supports GPU arrays only with finetune=0; for fine-tuning, copy the data " *
-    "to the CPU first, e.g. signal(Array(samples(x)), framerate(x))"))
 end
 
 end

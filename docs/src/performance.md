@@ -43,17 +43,16 @@ r = chirp(Float32, 5kHz, 10kHz, 100ms, 48kHz)
 y = mfilter(r, x)                                       # computed on the GPU, stays on the GPU
 z = Array(samples(y))                                   # copy of the result on the CPU
 ```
-Data stays where it is: a function given a GPU signal computes on the GPU and returns a GPU signal, or says that it cannot. Nothing is moved to or from the GPU automatically. Metal supports only single precision, so signals, filters and reference signals must be `Float32` or `ComplexF32`.
+Signal samples stay where they are: a function given a GPU signal computes on the GPU and returns a GPU signal, or says that it cannot. The samples are never moved between the CPU and the GPU automatically. Arrays that a function generates or is given alongside the signal are copied to the GPU where needed: the carrier for `upconvert` and `downconvert`, the frequency weights for `analytic`, and a reference signal or filter coefficients given as ordinary arrays. Metal supports only single precision, so signals, filters and reference signals must be `Float32` or `ComplexF32`.
 
-GPU support is partial. The functions fall into three groups.
+GPU support is partial. The supported functions fall into two groups.
 
 | Group | Functions |
 |:---|:---|
 | Computed on the GPU | arithmetic and broadcasting on signals, `fft`, `ifft`, `rfft`, `irfft`, `fftshift`, `circconv`, `circcorr`, `dzt`, `idzt`, `energy`, `analytic`, `mfilter`, `filt` with FIR coefficients, `upconvert` and `downconvert` with `sps=1` |
-| Not written for GPU arrays, but working on Metal | `resample`, `upconvert` and `downconvert` with `sps>1`, `findsignal` with `finetune=0`, narrowband `beamform`, `meantime`, `rmsduration`, `meanfrequency`, `rmsbandwidth`, `goertzel`, `pll`, `delay`, `removedc`, `filt` with IIR coefficients, `filtfilt`, `peaks`, `whiten`, `tfd` with `Spectrogram`, `x(t)`, `X(f)` |
-| Not supported, with an error that says so | time-domain `beamform`, `ifrequency`, `tfd` with `Wigner`, `findsignal` with fine-tuning, `demon`, `decompose`, `istft` |
+| Not written for GPU arrays, but working on Metal | `resample`, `upconvert` and `downconvert` with `sps>1`, `findsignal` with `finetune=0`, narrowband `beamform`, `meantime`, `rmsduration`, `meanfrequency`, `rmsbandwidth`, `goertzel`, `pll`, `delay`, `removedc`, `filt` with IIR coefficients, `filtfilt`, `peaks`, `whiten`, `tfd`, `x(t)`, `X(f)` |
 
-Functions in the second group work because a Metal array shares its memory with the CPU, so ordinary code can read and write its elements. They are no faster than with an ordinary array, some return an ordinary array, and they are likely to fail or to be very slow on a GPU that does not share its memory with the CPU. For the functions in the third group, copy the data to the CPU first, with `signal(Array(samples(x)), framerate(x))`. Concatenating GPU signals with `vcat` or `hcat`, and `steering` with sensor positions on the GPU, also fail.
+Functions in the second group work because a Metal array shares its memory with the CPU, so ordinary code can read and write its elements. They are no faster than with an ordinary array, some return an ordinary array, and they are likely to fail or to be very slow on a GPU that does not share its memory with the CPU. Functions not listed in these two groups are not supported for GPU arrays. They fail with whatever error the underlying code gives, which may not mention the GPU. Examples are time-domain `beamform`, `findsignal` with fine-tuning, `demon`, `decompose`, `istft`, and `vcat` and `hcat` of signals. `ifrequency` throws an error that says so, since it would otherwise return wrong values. For any of these, copy the data to the CPU first, with `signal(Array(samples(x)), framerate(x))`.
 
 The GPU pays off for long or multichannel signals. The times below are for single-precision signals on an Apple M4 Max, with the CPU using 16 threads. The reference signal and the FIR filter have 1,000 samples.
 
