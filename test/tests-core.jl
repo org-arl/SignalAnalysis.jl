@@ -1618,47 +1618,45 @@ function test_gpu()
   rc = randn(StableRNG(5), ComplexF64, 20)
   h = fir(63, 0, 1000; fs=8000)
 
-  @test !SignalAnalysis._isgpu(x)
-  @test !SignalAnalysis._isgpu(signal(x, 8000))
-  @test SignalAnalysis._isgpu(JLArray(x))
-  @test SignalAnalysis._isgpu(view(JLArray(x2), :, 1))
-  @test SignalAnalysis._isgpu(samples(signal(JLArray(x), 8000)))
-  @test SignalAnalysis._todevice(x, r) === r
-  @test SignalAnalysis._todevice(JLArray(x), r) isa JLArray{Float32,1}
-  @test Array(SignalAnalysis._todevice(JLArray(x), r)) == r
-  @test @inferred(SignalAnalysis._isgpu(x)) == false
-  @test @inferred(SignalAnalysis._isgpu(JLArray(x))) == true
+  ext = Base.get_extension(SignalAnalysis, :GPUArraysCoreExt)
+  fftconv = ext._fftconv
+  fftanalytic = ext._fftanalytic
+  @test ext._like(x, r) == r
+  @test ext._like(x, r) !== r
+  @test ext._like(JLArray(x), r) isa JLArray{Float32,1}
+  @test Array(ext._like(JLArray(x), r)) == r
 
-  @test SignalAnalysis._cpu(x) === x
-  @test SignalAnalysis._cpu(JLArray(x)) == x
-  @test SignalAnalysis._cpu(JLArray(x)) isa Vector{Float32}
-  sd = Float32.(steering(0.1 .* (0:2), 1500.0, range(0, π; length=7)))
-  y = signal(Float32.(x2), 8000)
-  bfo = beamform(signal(JLArray(samples(y)), 8000), JLArray(sd))
-  @test bfo == beamform(y, sd)
-  @test typeof(bfo) == typeof(beamform(y, sd))
-  @test beamform(analytic(y), 1000, JLArray(sd)) == beamform(analytic(y), 1000, sd)
-  @test beamform(analytic(y), 1000, JLArray(sd); method=Capon(0.1)) == beamform(analytic(y), 1000, sd; method=Capon(0.1))
-
-  y = signal(Float32.(x2), 8000)
-  z = resample(signal(JLArray(samples(y)), 8000), 3//2)
-  @test z == resample(y, 3//2)
-  @test typeof(z) == typeof(resample(y, 3//2))
-  @test resample(signal(JLArray(x), 8000), 2; threads=true) == resample(signal(x, 8000), 2)
-  yc = signal(ComplexF32.(xc), 1000)
-  z = upconvert(signal(JLArray(samples(yc)), 1000), 4, 500)
-  @test z == upconvert(yc, 4, 500)
-  @test typeof(z) == typeof(upconvert(yc, 4, 500))
-  @test upconvert(JLArray(samples(yc)[:,1]), 4, 500; fs=1000) == upconvert(samples(yc)[:,1], 4, 500; fs=1000)
-
-  for kernel ∈ (Wigner(), Wigner(method=:CM1980), Wigner(nfft=64, smooth=3, window=hamming, method=:CM1980))
-    z = tfd(signal(JLArray(x[1:100]), 8000), kernel)
-    @test power(z) == power(tfd(signal(x[1:100], 8000), kernel))
-    @test typeof(z) == typeof(tfd(signal(x[1:100], 8000), kernel))
+  g = signal(JLArray(x), 8000)
+  g2 = signal(JLArray(Float32.(x2)), 8000)
+  definedin(f, args...) = parentmodule(which(f, typeof.(args)))
+  for y ∈ (g, g2, samples(g), samples(g2), view(samples(g2), :, 1))
+    @test definedin(mfilter, r, y) == ext
+    @test definedin(SignalAnalysis._sfilt, h, y, nothing) == ext
+    @test definedin(SignalAnalysis._analytic, y, nothing) == ext
+    @test definedin(SignalAnalysis._carrier, Float32, 1000, y) == ext
   end
-  @test power(tfd(signal(JLArray(ComplexF32.(xc[1:100,1])), 1000), Wigner(method=:CM1980))) == power(tfd(signal(ComplexF32.(xc[1:100,1]), 1000), Wigner(method=:CM1980)))
+  for y ∈ (signal(x, 8000), signal(x2, 8000), x, x2, view(x2, :, 1))
+    @test definedin(mfilter, r, y) == SignalAnalysis
+    @test definedin(SignalAnalysis._sfilt, h, y, nothing) == SignalAnalysis
+    @test definedin(SignalAnalysis._analytic, y, nothing) == SignalAnalysis
+    @test definedin(SignalAnalysis._carrier, Float32, 1000, y) == SignalAnalysis
+  end
+  @test_throws ArgumentError mfilter(signal(r, 4000), g)
+  @test_throws ArgumentError beamform(g2, zeros(Float32, 3, 4))
+  @test_throws ArgumentError beamform(samples(g2), zeros(Float32, 3, 4); fs=8000)
+  @test_throws ArgumentError ifrequency(g)
+  @test_throws ArgumentError tfd(g, Wigner())
+  @test_throws ArgumentError tfd(g, Wigner(method=:CM1980); threads=false)
+  @test_throws ArgumentError demon(g)
+  @test_throws ArgumentError demon(g2; method=:fir)
+  @test_throws ArgumentError decompose(r, g)
+  @test_throws ArgumentError decompose(r, samples(g), 2)
+  @test_throws ArgumentError istft(JLArray(ones(ComplexF32, 33, 4)); nfft=64, noverlap=0)
+  @test_throws ArgumentError istft(Real, JLArray(ones(ComplexF32, 33, 4)); nfft=64, noverlap=0)
+  @test_throws ArgumentError SignalAnalysis._finetune(r, JLArray(x), [10], 2)
+  @test occursin("copy the data to the CPU", sprint(showerror, try ifrequency(g) catch e; e end))
 
-  fftmfilter(r, s) = SignalAnalysis._fftconv(conj.(reverse(r)), s, length(r):length(r)+size(s, 1)-1)
+  fftmfilter(r, s) = fftconv(conj.(reverse(r)), s, length(r):length(r)+size(s, 1)-1)
   for (r1, s) ∈ ((r, x), (r, x2), (rc, xc), (rc, x), (r, xc), (r, x[1:10]))
     y = fftmfilter(r1, s)
     @test y ≈ samples(mfilter(r1, s)) rtol=1e-4
@@ -1666,17 +1664,17 @@ function test_gpu()
     @inferred fftmfilter(r1, s)
   end
   for s ∈ (x, x2, xc)
-    y = SignalAnalysis._fftconv(h, s, axes(s, 1))
+    y = fftconv(h, s, axes(s, 1))
     @test y ≈ filt(h, s) rtol=1e-4
     @test typeof(y) == typeof(filt(h, s))
     @test samples(filt(h, signal(s, 8000))) ≈ filt(h, s) rtol=1e-4
     @test typeof(samples(filt(h, signal(s, 8000)))) == typeof(filt(h, s))
   end
   for s ∈ (x, x2, x[1:499], x2[1:500,:])
-    y = SignalAnalysis._fftanalytic(s)
+    y = fftanalytic(s)
     @test y ≈ analytic(s) rtol=1e-4
     @test typeof(y) == typeof(analytic(s))
-    @inferred SignalAnalysis._fftanalytic(s)
+    @inferred fftanalytic(s)
   end
 
 end
