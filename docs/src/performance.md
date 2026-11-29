@@ -43,7 +43,7 @@ r = chirp(Float32, 5kHz, 10kHz, 100ms, 48kHz)
 y = mfilter(r, x)                                       # computed on the GPU, stays on the GPU
 z = Array(samples(y))                                   # copy of the result on the CPU
 ```
-Signal samples stay where they are: a function given a GPU signal computes on the GPU and returns a GPU signal, or says that it cannot. The samples are never moved between the CPU and the GPU automatically. Arrays that a function generates or is given alongside the signal are copied to the GPU where needed: the carrier for `upconvert` and `downconvert`, the frequency weights for `analytic`, and a reference signal or filter coefficients given as ordinary arrays. Metal supports only single precision, so signals, filters and reference signals must be `Float32` or `ComplexF32`.
+Signal samples stay where they are: functions with explicit GPU support compute on the GPU and return a GPU signal, and the samples are never moved between the CPU and the GPU automatically. Arrays that a function generates or is given alongside the signal are copied to the GPU where needed: the carrier for `upconvert` and `downconvert`, the frequency weights for `analytic`, and a reference signal or filter coefficients given as ordinary arrays. Metal supports only single precision, so signals, filters and reference signals must be `Float32` or `ComplexF32`.
 
 GPU support is partial. The supported functions fall into two groups.
 
