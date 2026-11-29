@@ -45,15 +45,16 @@ z = Array(samples(y))                                   # copy of the result on 
 ```
 Data stays where it is: a function given a GPU signal computes on the GPU where it can, and returns a GPU signal. Nothing is moved to the GPU automatically. Metal supports only single precision, so signals, filters and reference signals must be `Float32` or `ComplexF32`.
 
-The functions fall into three groups.
+The functions fall into four groups.
 
 | Group | Functions |
 |:---|:---|
 | Computed on the GPU | arithmetic and broadcasting on signals, `fft`, `ifft`, `rfft`, `irfft`, `fftshift`, `circconv`, `circcorr`, `dzt`, `idzt`, `energy`, `analytic`, `mfilter`, `filt` with FIR coefficients, `upconvert` and `downconvert` with `sps=1` |
-| Computed on the CPU, from a GPU signal | `resample`, `upconvert` and `downconvert` with `sps>1`, `ifrequency`, `meantime`, `rmsduration`, `meanfrequency`, `rmsbandwidth`, `goertzel`, `pll`, `delay`, `removedc`, `filt` with IIR coefficients, `filtfilt`, `findsignal`, `peaks`, `whiten`, `tfd`, `beamform`, `x(t)`, `X(f)` |
+| Copied to the CPU and computed there | `resample`, `upconvert` and `downconvert` with `sps>1`, `ifrequency`, `beamform`, `tfd` with `Wigner`, the fine-tuning step of `findsignal` |
+| Computed on the CPU through shared memory, on Metal only | `meantime`, `rmsduration`, `meanfrequency`, `rmsbandwidth`, `goertzel`, `pll`, `delay`, `removedc`, `filt` with IIR coefficients, `filtfilt`, `peaks`, `whiten`, `tfd` with `Spectrogram`, `x(t)`, `X(f)` |
 | Not supported | `demon`, `decompose`, `istft`, `steering` with sensor positions on the GPU, `vcat` and `hcat` of signals |
 
-Functions in the second group work because a Metal array shares its memory with the CPU, or because they copy the data to the CPU. They are no faster than with an ordinary array, and some return an ordinary array. For the unsupported functions, copy the data to the CPU first, with `signal(Array(samples(x)), framerate(x))`.
+Functions in the second group return an ordinary array. Functions in the third group were not written for GPU arrays. They work because a Metal array shares its memory with the CPU, so ordinary code can read and write its elements, and they are no faster than with an ordinary array. This is specific to Metal, and may change. For the unsupported functions, copy the data to the CPU first, with `signal(Array(samples(x)), framerate(x))`.
 
 The GPU pays off for long or multichannel signals. The times below are for single-precision signals on an Apple M4 Max, with the CPU using 16 threads. The reference signal and the FIR filter have 1,000 samples.
 
@@ -69,4 +70,4 @@ The GPU pays off for long or multichannel signals. The times below are for singl
 
 For signals of 100,000 samples or fewer, the CPU is as fast or faster. No transfer between the CPU and the GPU is needed on Apple silicon, since they share memory. `mtl(x)` and `Array(y)` make a copy, which takes 2 ms and 0.7 ms for 32 MB of data. `unsafe_wrap(MtlArray, x)` and `unsafe_wrap(Array, y)` instead give a GPU or CPU array on the same memory, at no cost. The original array must then be kept alive for as long as the wrapper is in use. Time-domain beamforming is no faster on the GPU, so it is computed on the CPU.
 
-Other GPU array types, such as those of `CUDA.jl`, take the same code paths, but have not been tested. On a GPU that does not share its memory with the CPU, many functions of the second group are likely to fail or to be very slow.
+Other GPU array types, such as those of `CUDA.jl`, take the same code paths, but have not been tested. The first two groups are written to work on any GPU. The third group is likely to fail or to be very slow on a GPU that does not share its memory with the CPU.
