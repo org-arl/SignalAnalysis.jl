@@ -6,11 +6,20 @@ using StableRNGs
 using Aqua
 using JLArrays
 
+# Metal tests run only where there is a Metal GPU, and are skipped elsewhere
+const HAS_METAL = Sys.isapple() && try
+  @eval using Metal
+  Metal.functional()
+catch
+  false
+end
+
 # used by core tests for repeatable results
 rng = StableRNG(0)
 
 # core tests
 include("tests-core.jl")
+include("tests-metal.jl")
 
 @testset "signals" begin
   test_signals()
@@ -50,6 +59,14 @@ end
 
 @testset "gpu" begin
   test_gpu()
+end
+
+@testset "metal" begin
+  if HAS_METAL
+    test_metal()
+  else
+    @info "No Metal GPU available, skipping the Metal tests"
+  end
 end
 
 @testset "precision" begin
