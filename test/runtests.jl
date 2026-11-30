@@ -1,5 +1,6 @@
 using Test, Statistics, LinearAlgebra, Random, DSP, DSP.Util, FFTW
 using Plots
+import CairoMakie
 using WAV
 using SignalAnalysis
 using StableRNGs
@@ -107,3 +108,4 @@ end
 
 # plotting extension tests
 include("tests-ext.jl")
+include("tests-makie.jl")

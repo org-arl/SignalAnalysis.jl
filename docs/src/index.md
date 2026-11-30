@@ -20,7 +20,6 @@ While this package works with most array-like data types, it uses the [`SignalBa
 - [Array signal processing](@ref)
 - [Random noise generation](@ref)
 - [Plot recipes](@ref)
-- [Interactive plotting](@ref)
 - [Threads & GPUs](@ref)
 
 ### Quick links
@@ -29,4 +28,5 @@ While this package works with most array-like data types, it uses the [`SignalBa
 - [`SignalBase.jl`](https://github.com/haberdashPI/SignalBase.jl)
 - [`DSP.jl`](https://github.com/JuliaDSP/DSP.jl)
 - [`Plots.jl`](https://github.com/JuliaPlots/Plots.jl)
+- [`Makie.jl`](https://github.com/MakieOrg/Makie.jl)
 - [`Unitful.jl`](https://github.com/PainterQubits/Unitful.jl)

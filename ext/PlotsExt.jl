@@ -1,7 +1,8 @@
 module PlotsExt
 
 using SignalAnalysis
-using SignalAnalysis: SampledSignal, SampledSpectrum
+using SignalAnalysis: SampledSignal, SampledSpectrum, PSD, Specgram, FreqZ
+using SignalAnalysis: _dblims, _timeunit, _frequnit, _unitlabel, _logfreqlabel
 using Plots
 using DSP.Periodograms
 
@@ -29,12 +30,8 @@ by default, and `marker=:none` removes them.
   s1 = samples(s)
   eltype(s1) <: Complex && (s1 = abs.(s1))
   t = domain(s) .+ t0
-  if maximum(t) <= 1.0
-    t *= 1000.0
-    xguide --> "Time (ms)"
-  else
-    xguide --> "Time (s)"
-  end
+  xguide --> "Time"
+  xformatter --> _timeformatter(t)
   n = size(s1, 1)
   if downsample == :auto
     downsample = n >= 10000 ? ceil(Int, n/5000) : 1
@@ -114,12 +111,8 @@ Plots the magnitude of a spectrum against frequency.
   end
   y = y[i, :]
   ndims(X) == 1 && (y = vec(y))
-  if maximum(abs, f) >= 5000.0
-    f = f ./ 1000.0
-    xguide --> "Frequency (kHz)"
-  else
-    xguide --> "Frequency (Hz)"
-  end
+  xguide --> "Frequency"
+  xformatter --> _freqformatter(f)
   r = get(plotattributes, :ylims, 50)
   if db
     y = amp2db.(y)
@@ -152,18 +145,10 @@ Displays time frequency representation.
   t = time(tfr) .+ t0
   f = freq(tfr)
   z = power(tfr)
-  if maximum(t) <= 1.0
-    t *= 1000.0
-    xguide --> "Time (ms)"
-  else
-    xguide --> "Time (s)"
-  end
-  if maximum(f) >= 5000.0
-    f /= 1000.0
-    yguide --> "Frequency (kHz)"
-  else
-    yguide --> "Frequency (Hz)"
-  end
+  xguide --> "Time"
+  xformatter --> _timeformatter(t)
+  yguide --> "Frequency"
+  yformatter --> _freqformatter(f)
   z = abs.(z)
   if cscale == :log
     z = pow2db.(z)
@@ -183,98 +168,33 @@ Displays time frequency representation.
 end
 
 
-"""
-    psd(data; kwargs...)
-
-Plots the power spectral density of data.
-
-# Optional keyword arguments
-- `fs=1.0`: derived from the data if a `SampledSignal` is provided as input
-- `nfft=512`: size of FFT window
-- `noverlap=nfft÷2`: window overlap size
-- `window=hamming(nfft)`: accepts any window from [`DSP.jl`](https://juliadsp.github.io/DSP.jl/stable/windows/)
-- `xscale=:auto`: one of `:auto`, `:identity` or `:log10`
-- `ylims=50`: a number gives the y-scale dB range below the maximum; limits
-  may also be given as usual
-- other `kwargs` are passed on to `plot`
-"""
-@userplot PSD
-@recipe function plot(s::PSD; fs=1.0, nfft=512, noverlap=div(nfft,2),
-                      window=hamming(nfft), xscale=:auto)
-  if length(s.args) != 1 || !(s.args[1] isa AbstractArray)
-    throw(ArgumentError("psd should be provided timeseries data"))
-  end
-  s.args[1] isa SampledSignal && (fs = framerate(s.args[1]))
-  s = samples(s.args[1])
-  nfft = nextfastfft(nfft)
-  while nfft > size(s, 1)
-    nfft = nfft ÷ 2
-  end
+@recipe function plot(p::PSD; xscale=:auto)
   ticks --> :native
-  legend --> ndims(s) > 1 && size(s, 2) > 1
+  legend --> size(p.power, 2) > 1
   yguide --> "Power spectral density (dB/Hz)"
   r = get(plotattributes, :ylims, 50)
+  f = p.f
   xscale == :auto && (xscale := :identity)
-  for j = 1:size(s, 2)
-    p = welch_pgram(s[:,j], nfft, noverlap; fs=inHz(fs), window=window)
-    f = freq(p)
-    if maximum(f) > 10000 && xscale == :auto
-      xguide --> "Frequency (kHz)"
-      f /= 1000.0
-    else
-      xguide --> "Frequency (Hz)"
-    end
-    if xscale == :log10
-      xlims --> (f[2], f[end])
-    end
-    y = pow2db.(power(p))
-    j == 1 && r isa Real && (ylims := _dblims(y, r))
+  xguide --> "Frequency"
+  xformatter --> _freqformatter(f, xscale)
+  xscale == :log10 && (xlims --> (f[findfirst(>(0), f)], f[end]))
+  y = pow2db.(p.power)
+  r isa Real && (ylims := _dblims(y[:,1], r))
+  for j ∈ axes(y, 2)
     @series begin
       seriestype := :line
-      f, y
+      f, y[:,j]
     end
   end
 end
 
-"""
-    specgram(data; kwargs...)
-
-Plots a spectrogram of the data.
-
-# Optional keyword arguments
-- `fs=1.0`: derived from the data if a `SampledSignal` is provided as input
-- `nfft=256`: size of FFT window
-- `noverlap=nfft÷2`: window overlap size
-- `window=hamming(nfft)`: accepts any window from [`DSP.jl`](https://juliadsp.github.io/DSP.jl/stable/windows/)
-- `t0=0.0`: start time
-- `downsample=:auto`: downsampling factor (integer) for time axis
-- `pooling=:mean`: pooling mode (`:min`, `:max`, `:mean`, `nothing` or function)
-- `crange=50`: color scale dB range for automatic scaling
-- other `kwargs` are passed on to `plot`
-"""
-@userplot Specgram
-@recipe function plot(s::Specgram; fs=1.0, nfft=256, noverlap=div(nfft,2), crange=50,
-                      window=hamming(nfft), t0=0.0, downsample=:auto, pooling=:mean)
-  if length(s.args) != 1 || !(s.args[1] isa AbstractArray)
-    throw(ArgumentError("specgram should be provided timeseries data"))
-  end
-  s.args[1] isa SampledSignal && (fs = framerate(s.args[1]))
-  s1 = samples(s.args[1])
-  if ndims(s1) > 1 && size(s1, 2) > 1
-    throw(ArgumentError("specgram does not support multichannel data"))
-  end
-  nfft = nextfastfft(nfft)
-  while nfft > size(s1, 1)
-    nfft = nfft ÷ 2
-  end
+@recipe function plot(p::Specgram; crange=50, downsample=:auto, pooling=:mean)
   ticks --> :native
-  p = spectrogram(s1[:,1], nfft, noverlap; fs=inHz(fs), window=window)
-  t = t0 .+ time(p)
-  f = freq(p)
-  z = power(p)
+  t = p.t
+  f = p.f
+  z = p.power
   if downsample == :auto
     downsample = length(t) > 10000 ? ceil(Int, length(t)/5000) : 1
-    #downsample > 1 && @warn "Downsampling by $downsample"
   end
   if downsample !== nothing && downsample != 1
     if pooling === nothing
@@ -299,23 +219,10 @@ Plots a spectrogram of the data.
       t = t[1:downsample:end][1:size(z,2)]
     end
   end
-  if isanalytic(s1)
-    ndx = sortperm(f)
-    f = f[ndx]
-    z = z[ndx,:]
-  end
-  tunit = "s"
-  funit = "Hz"
-  if maximum(f) >= 10000
-    f /= 1000.0
-    funit = "kHz"
-  end
-  if maximum(t) <= 1.0
-    t *= 1000.0
-    tunit = "ms"
-  end
-  xguide --> "Time ("*tunit*")"
-  yguide --> "Frequency ("*funit*")"
+  xguide --> "Time"
+  xformatter --> _timeformatter(t)
+  yguide --> "Frequency"
+  yformatter --> _freqformatter(f)
   z = pow2db.(z)
   cmax = ceil(maximum(z)/5)*5
   cmin = max(cmax-crange, floor(minimum(z)/5)*5)
@@ -326,56 +233,12 @@ Plots a spectrogram of the data.
   end
 end
 
-"""
-    freqz(filter; kwargs...)
-    freqz(num; kwargs...)
-    freqz(num, den; kwargs...)
-
-Plots frequency response of a digital filter. The filter may be a DSP.jl filter
-(such as one designed by [`iir`](@ref)), a vector of FIR taps (such as one
-designed by [`fir`](@ref)), or numerator and denominator coefficients.
-
-# Optional keyword arguments
-- `fs=1.0`: sampling frequency
-- `nfreq=256`: number of frequency points to evaluate filter response at
-- `xscale=:auto`: one of `:auto`, `:identity` or `:log10`
-- `show=:both`: one of `:both`, `:mag` or `:phase`
-- `unwrap=true`: unwrap the phase response
-- `ylims=50`: a number gives the dB range of the magnitude plot below its maximum;
-  limits may also be given as usual
-- other `kwargs` are passed on to `plot`
-
-Plot attributes apply to both magnitude and phase subplots. To set attributes
-for each subplot separately, use a row matrix, e.g. `ylims=[(-60, 0) (-π, π)]`.
-"""
-@userplot FreqZ
-@recipe function plot(s::FreqZ; fs=1.0, nfreq=256, xscale=:auto, show=:both, unwrap=true)
-  if length(s.args) ∉ (1, 2)
-    throw(ArgumentError("freqz should be provided filter details"))
-  end
+@recipe function plot(p::FreqZ; xscale=:auto, show=:both, unwrap=true)
   show ∈ (:both, :mag, :phase) || throw(ArgumentError("show should be one of :both, :mag or :phase"))
-  if s.args[1] isa FilterCoefficients
-    filt = s.args[1]
-  else
-    num = s.args[1] isa AbstractArray ? s.args[1] : [s.args[1]]
-    if length(s.args) == 2
-      den = s.args[2] isa AbstractArray ? s.args[2] : [s.args[2]]
-      filt = PolynomialRatio(num, den)
-    else
-      filt = PolynomialRatio(num, [1.0])
-    end
-  end
-  fs = inHz(fs)
-  f = collect(range(0, stop=fs/2, length=nfreq))
-  z = Filters.freqresp(filt, 2π * f/fs)
-  funit = "Hz"
-  if xscale == :auto
-    xscale := :identity
-    if maximum(f) >= 10000
-      f /= 1000.0
-      funit = "kHz"
-    end
-  end
+  f = p.f
+  z = p.h
+  xscale == :auto && (xscale := :identity)
+  formatter = _freqformatter(f, xscale)
   if xscale == :log10
     f = f[2:end]
     z = z[2:end]
@@ -387,7 +250,8 @@ for each subplot separately, use a row matrix, e.g. `ylims=[(-60, 0) (-π, π)]`
     @series begin
       seriestype := :line
       subplot := 1
-      xguide --> "Frequency ("*funit*")"
+      xguide --> "Frequency"
+      xformatter --> formatter
       yguide --> "Response (dB)"
       legend --> false
       if r isa Real
@@ -408,7 +272,8 @@ for each subplot separately, use a row matrix, e.g. `ylims=[(-60, 0) (-π, π)]`
       seriestype := :line
       subplot := show == :both ? 2 : 1
       r isa Real && (ylims := :auto)
-      xguide --> "Frequency ("*funit*")"
+      xguide --> "Frequency"
+      xformatter --> formatter
       yguide --> "Phase (radians)"
       legend --> false
       f, unwrap ? DSP.unwrap(ϕ) : ϕ
@@ -416,23 +281,20 @@ for each subplot separately, use a row matrix, e.g. `ylims=[(-60, 0) (-π, π)]`
   end
 end
 
-# forward the userplot entry points to the SignalAnalysis stubs, since the
-# @userplot-generated functions are local to this extension module
-SignalAnalysis.psd(args...; kwargs...) = psd(args...; kwargs...)
-SignalAnalysis.psd!(args...; kwargs...) = psd!(args...; kwargs...)
-SignalAnalysis.specgram(args...; kwargs...) = specgram(args...; kwargs...)
-SignalAnalysis.specgram!(args...; kwargs...) = specgram!(args...; kwargs...)
-SignalAnalysis.freqz(args...; kwargs...) = freqz(args...; kwargs...)
-SignalAnalysis.freqz!(args...; kwargs...) = freqz!(args...; kwargs...)
+SignalAnalysis._plot(::Val{:Plots}, args...; kwargs...) = plot(args...; kwargs...)
+SignalAnalysis._plot!(::Val{:Plots}, args...; kwargs...) = plot!(args...; kwargs...)
 
-# helper functions
+__init__() = SignalAnalysis._register_backend(:Plots)
 
-function _dblims(y, r)
-  y = filter(isfinite, y)
-  isempty(y) && return (-r, 0)
-  ymax = ceil(Int, maximum(y) / 5) * 5
-  ymin = max(ymax - r, floor(Int, minimum(y) / 5) * 5)
-  (ymin, ymax)
+### helpers
+
+# functions that label a tick at a time (s) or a frequency (Hz), in a unit that suits the data
+_timeformatter(t) = (unit = _timeunit(maximum(abs, t)); x -> _unitlabel(x, unit))
+
+function _freqformatter(f, xscale=:identity)
+  xscale == :log10 && return _logfreqlabel
+  unit = _frequnit(maximum(abs, f))
+  x -> _unitlabel(x, unit)
 end
 
 _orderedextrema(x) = argmin(x) < argmax(x) ? (minimum(x), maximum(x)) : (maximum(x), minimum(x))

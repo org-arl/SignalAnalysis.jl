@@ -103,7 +103,7 @@ Y = [X[1:1000]; X[1001:8000]]   # a spectrum again, equal to X
 
 ### Plotting
 
-When `Plots` is loaded, spectra can be plotted directly, showing magnitude (in dB) against frequency:
+When `Plots` or `Makie` is loaded, spectra can be plotted directly, showing magnitude (in dB) against frequency:
 ```julia
 plot(X)                  # frequencies wrapped to -fs/2 … fs/2
 plot(X; wrap=false)      # unwrapped frequencies, 0 … fs

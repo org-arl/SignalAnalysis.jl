@@ -1,5 +1,6 @@
 @testset "plots" begin
 
+  SignalAnalysis.backend!(:Plots)
   x = chirp(5kHz, 7kHz, 500ms, 44.1kHz)
 
   # plots may perhaps be tested with VisualRegressionTests.jl
@@ -77,13 +78,13 @@
   @test Plots.ylims(p[1])[2] - Plots.ylims(p[1])[1] ≤ 20
   p = plot(fft(x); db=false)
   @test p[1][:yaxis][:guide] == "Magnitude"
-  @test p[1][1][:x] ≈ fftshift(fftfreq(fft(x))) ./ 1000
+  @test p[1][1][:x] ≈ fftshift(fftfreq(fft(x)))
   @test p[1][1][:y] ≈ fftshift(abs.(samples(fft(x))))
   p = plot(fft(x); db=false, wrap=false)
-  @test p[1][1][:x] ≈ domain(fft(x)) ./ 1000
+  @test p[1][1][:x] ≈ domain(fft(x))
   @test p[1][1][:y] ≈ abs.(samples(fft(x)))
   p = plot(fftshift(fft(x)); db=false)
-  @test p[1][1][:x] ≈ domain(fftshift(fft(x))) ./ 1000
+  @test p[1][1][:x] ≈ domain(fftshift(fft(x)))
   p = plot(padded(fft(x)[100:200]))
   @test length(p[1][1][:x]) == 101
   p = plot(fft(x); ylims=(-20, 10))
@@ -141,5 +142,40 @@
   @test p isa Plots.Plot
   p = @test_logs (:warn, r"deprecated") plotfreqresp(f)
   @test p isa Plots.Plot
+  ticklabels(p, axis) = Plots.get_ticks(p[1], p[1][axis])[2]
+  p = plot(signal(randn(rng, 100), 1000))
+  @test p[1][:xaxis][:guide] == "Time"
+  @test p[1][1][:x] ≈ (0:99) ./ 1000
+  @test all(endswith(" ms"), ticklabels(p, :xaxis))
+  p = plot(signal(randn(rng, 5000), 1000); t0=5.0)
+  @test extrema(p[1][1][:x]) == (5.0, 9.999)
+  @test all(endswith(" s"), ticklabels(p, :xaxis))
+  p = plot(signal(randn(rng, 100), 1000); xlims=(0, 0.05))
+  @test Plots.xlims(p[1]) == (0, 0.05)
+  p = plot(fft(x))
+  @test p[1][:xaxis][:guide] == "Frequency"
+  @test all(endswith(" kHz"), ticklabels(p, :xaxis))
+  @test all(endswith(" Hz"), ticklabels(plot(fft(signal(randn(rng, 64), 8000))), :xaxis))
+  p = psd(x; xlims=(4000, 8000))
+  @test Plots.xlims(p[1]) == (4000, 8000)
+  @test all(endswith(" kHz"), ticklabels(p, :xaxis))
+  @test maximum(p[1][1][:x]) ≈ 22050 - 44100/512
+  p = psd(real(x); xscale=:log10)
+  @test "1 kHz" in ticklabels(p, :xaxis) || "10 kHz" in ticklabels(p, :xaxis)
+  p = specgram(x)
+  @test p[1][:xaxis][:guide] == "Time"
+  @test p[1][:yaxis][:guide] == "Frequency"
+  @test all(endswith(" ms"), ticklabels(p, :xaxis))
+  @test all(endswith(" kHz"), ticklabels(p, :yaxis))
+  p = plot(tfd(real(x), Spectrogram(nfft=512, noverlap=256)))
+  @test all(endswith(" ms"), ticklabels(p, :xaxis))
+  @test all(endswith(" kHz"), ticklabels(p, :yaxis))
+  p = freqz(f; fs=44.1kHz)
+  @test maximum(p[1][1][:x]) == 22050
+  @test all(endswith(" kHz"), ticklabels(p, :xaxis))
+  p = plot(signal(randn(rng, 500), 1000))
+  plot!(signal(randn(rng, 2000), 1000))
+  @test maximum(p[1][1][:x]) ≈ 0.499
+  @test maximum(p[1][2][:x]) ≈ 1.999
 
 end
