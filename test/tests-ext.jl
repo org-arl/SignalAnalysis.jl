@@ -142,6 +142,8 @@
   @test p isa Plots.Plot
   p = @test_logs (:warn, r"deprecated") plotfreqresp(f)
   @test p isa Plots.Plot
+  @test psd(signal(randn(rng, 100), 1000)) isa Plots.Plot
+  @test specgram(signal(randn(rng, 100), 1000)) isa Plots.Plot
   p = freqz(f)
   @test_logs (:warn, r"deprecated") plotfreqresp!(f)
   @test length(p.series_list) == 4

@@ -64,8 +64,16 @@
     @test p.h ≈ [2, 1 / (1 + 0.5im), 2 / 3]
     @test freqz(2; nfreq=3, backend=:data).h == [2, 2, 2]
     y = signal(randn(rng, 100), 1000)
-    @test size(psd(y; window=hamming, noverlap=16, backend=:data).power) == (33, 1)
-    @test size(specgram(y; window=hamming, noverlap=16, backend=:data).power, 1) == 33
+    p = psd(y; backend=:data)
+    q = welch_pgram(samples(y), 64, 32; fs=1000, window=hamming(64))
+    @test p.f ≈ freq(q)
+    @test vec(p.power) ≈ power(q)
+    p = specgram(y; backend=:data)
+    q = spectrogram(samples(y), 64, 32; fs=1000, window=hamming(64))
+    @test p.t ≈ time(q)
+    @test p.power ≈ power(q)
+    @test size(psd(y; noverlap=16, backend=:data).power) == (33, 1)
+    @test vec(psd(y; window=nothing, backend=:data).power) ≈ power(welch_pgram(samples(y), 64, 32; fs=1000))
     @test_throws ArgumentError psd(x; backend=:data, color=:red)
     @test_throws ArgumentError psd!(x; backend=:data)
     @test_throws ArgumentError psd(1)
