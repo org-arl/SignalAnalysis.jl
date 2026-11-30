@@ -59,9 +59,10 @@ to be loaded.
 
 # Optional keyword arguments
 - `fs=1.0`: derived from the data if a `SampledSignal` is provided as input
-- `nfft=512`: size of FFT window
+- `nfft=512`: size of FFT window, which is reduced for a signal shorter than it
 - `noverlap=nfft÷2`: window overlap size
-- `window=hamming(nfft)`: accepts any window from [`DSP.jl`](https://juliadsp.github.io/DSP.jl/stable/windows/)
+- `window=hamming`: accepts any window from [`DSP.jl`](https://juliadsp.github.io/DSP.jl/stable/windows/),
+  as a function or as a vector of length `nfft`
 - `xscale=:auto`: one of `:auto`, `:identity` or `:log10`
 - `xlims`: frequency axis limits as a tuple, in Hz
 - `ylims=50`: a number gives the y-scale dB range below the maximum; limits
@@ -75,8 +76,8 @@ to be loaded.
 With `Makie`, the place to plot at (such as `fig[1,2]`) may be given as the
 first argument, before the data.
 """
-function psd(args...; backend=nothing, fs=1.0, nfft=512, noverlap=div(nfft,2),
-    window=hamming(nfft), kwargs...
+function psd(args...; backend=nothing, fs=1.0, nfft=512, noverlap=nothing,
+    window=hamming, kwargs...
 )
   place, s = _place_and_data(args, "psd")
   _draw(_plot, "psd", _psd(s, fs, nfft, noverlap, window), place, backend; kwargs...)
@@ -89,8 +90,8 @@ Adds a power spectral density to the current plot. The arguments are as for
 [`psd`](@ref). With `Makie`, the axis to add to may be given as the first
 argument, before the data.
 """
-function psd!(args...; backend=nothing, fs=1.0, nfft=512, noverlap=div(nfft,2),
-    window=hamming(nfft), kwargs...
+function psd!(args...; backend=nothing, fs=1.0, nfft=512, noverlap=nothing,
+    window=hamming, kwargs...
 )
   place, s = _place_and_data(args, "psd!")
   _draw(_plot!, "psd!", _psd(s, fs, nfft, noverlap, window), place, backend; kwargs...)
@@ -104,9 +105,10 @@ loaded.
 
 # Optional keyword arguments
 - `fs=1.0`: derived from the data if a `SampledSignal` is provided as input
-- `nfft=256`: size of FFT window
+- `nfft=256`: size of FFT window, which is reduced for a signal shorter than it
 - `noverlap=nfft÷2`: window overlap size
-- `window=hamming(nfft)`: accepts any window from [`DSP.jl`](https://juliadsp.github.io/DSP.jl/stable/windows/)
+- `window=hamming`: accepts any window from [`DSP.jl`](https://juliadsp.github.io/DSP.jl/stable/windows/),
+  as a function or as a vector of length `nfft`
 - `t0=0.0`: start time
 - `crange=50`: color scale dB range for automatic scaling
 - `xlims`, `ylims`: time and frequency axis limits as tuples, in seconds and Hz
@@ -126,8 +128,8 @@ and is redrawn when zoomed or panned.
 With `Makie`, the place to plot at (such as `fig[1,2]`) may be given as the
 first argument, before the data.
 """
-function specgram(args...; backend=nothing, fs=1.0, nfft=256, noverlap=div(nfft,2),
-    window=hamming(nfft), t0=0.0, kwargs...
+function specgram(args...; backend=nothing, fs=1.0, nfft=256, noverlap=nothing,
+    window=hamming, t0=0.0, kwargs...
 )
   place, s = _place_and_data(args, "specgram")
   _draw(_plot, "specgram", _specgram(s, fs, nfft, noverlap, window, t0), place, backend; kwargs...)
@@ -140,8 +142,8 @@ Adds a spectrogram to the current plot. The arguments are as for
 [`specgram`](@ref). With `Makie`, the axis to add to may be given as the first
 argument, before the data.
 """
-function specgram!(args...; backend=nothing, fs=1.0, nfft=256, noverlap=div(nfft,2),
-    window=hamming(nfft), t0=0.0, kwargs...
+function specgram!(args...; backend=nothing, fs=1.0, nfft=256, noverlap=nothing,
+    window=hamming, t0=0.0, kwargs...
 )
   place, s = _place_and_data(args, "specgram!")
   _draw(_plot!, "specgram!", _specgram(s, fs, nfft, noverlap, window, t0), place, backend; kwargs...)
@@ -284,6 +286,7 @@ function _psd(s, fs, nfft, noverlap, window)
   s isa SampledSignal && (fs = framerate(s))
   x = samples(s)
   nfft = _fftsize(nfft, size(x, 1))
+  noverlap === nothing && (noverlap = nfft ÷ 2)
   ps = [welch_pgram(x[:,j], nfft, noverlap; fs=inHz(fs), window) for j ∈ 1:size(x, 2)]
   f = collect(Float64, freq(first(ps)))
   i = sortperm(f)
@@ -295,6 +298,7 @@ function _specgram(s, fs, nfft, noverlap, window, t0)
   x = samples(s)
   size(x, 2) > 1 && throw(ArgumentError("specgram does not support multichannel data"))
   nfft = _fftsize(nfft, size(x, 1))
+  noverlap === nothing && (noverlap = nfft ÷ 2)
   p = spectrogram(x[:,1], nfft, noverlap; fs=inHz(fs), window)
   f = collect(Float64, freq(p))
   i = sortperm(f)
