@@ -29,6 +29,10 @@
     @test specgram(x; backend=:Plots) isa Plots.Plot
     @test freqz([1, 2, 1]; backend=:Plots) isa Plots.Plot
     @test_throws ArgumentError psd(x; backend=:foo)
+    SignalAnalysis.ACTIVE_BACKEND[] = nothing
+    @test_throws ArgumentError psd(x)
+    @test psd(x; backend=:data) isa SignalAnalysis.PSD
+    SignalAnalysis.backend!(:Makie)
   end
 
   @testset "data" begin
@@ -56,6 +60,12 @@
     @test p.f ≈ range(0, 22050; length=128)
     @test p.h ≈ freqresp(PolynomialRatio(f, [1.0]), 2π .* p.f ./ 44100)
     @test freqz(f, [1.0]; backend=:data).h ≈ freqz(f; backend=:data).h
+    p = freqz(1, [1, -0.5]; nfreq=3, backend=:data)
+    @test p.h ≈ [2, 1 / (1 + 0.5im), 2 / 3]
+    @test freqz(2; nfreq=3, backend=:data).h == [2, 2, 2]
+    y = signal(randn(rng, 100), 1000)
+    @test size(psd(y; window=hamming, noverlap=16, backend=:data).power) == (33, 1)
+    @test size(specgram(y; window=hamming, noverlap=16, backend=:data).power, 1) == 33
     @test_throws ArgumentError psd(x; backend=:data, color=:red)
     @test_throws ArgumentError psd!(x; backend=:data)
     @test_throws ArgumentError psd(1)
