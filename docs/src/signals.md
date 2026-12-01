@@ -10,16 +10,6 @@ using SignalAnalysis
 
 Decibel values may be written as `3dB` for a power ratio (about 1.995) or `3dBa` for an amplitude ratio (about 1.413). Both give plain numbers, and come from `DSP.jl`.
 
-Units allow indexing of signals using time in seconds:
-```julia
-# create a 1-second signal sampled at 20 kHz
-x = signal(randn(20000), 20kHz)
-
-# get a signal segment from 0.25 to 0.5 seconds:
-y = x[0.25:0.5𝓈]
-```
-A number without units takes the units of the other end of the range, so `x[250:500ms]` is the segment from 250 to 500 milliseconds. A time range may also be given as a tuple, `x[(250ms, 500ms)]`, in which case both ends must have units, since a tuple of plain numbers would look like indices.
-
 ### Creating and wrapping signals
 
 Signals wrapped in a `SampledSignal` data type may be easily created using `signal()`:
@@ -42,6 +32,33 @@ y1 = filtfilt(lpf, y)
 y1 = resample(y, 2//3)
 ```
 The FFT of a signal is a spectrum, which also carries sampling rate information, as described in [Spectra](@ref).
+
+### Indexing and evaluation
+
+A signal is an array of samples, and also stands for a continuous function of time. Square brackets select samples that the signal holds. Parentheses give the value of the signal at any time:
+```julia
+# create a 1-second signal sampled at 20 kHz
+x = signal(randn(20000), 20kHz)
+
+x[5001]                     # sample 5001, which is at 250 ms
+x[5001:10001]               # samples 5001 to 10001, as a signal
+x[0.25:0.5𝓈]                # samples at times from 250 ms to 500 ms, the same signal
+x(0.25)                     # value at 250 ms, same as x[5001]
+x(250.03ms)                 # value between two samples
+x(0.25:1e-5:0.26)           # values at many times, as a vector
+```
+Indices without units are sample numbers, as for any array.
+
+A time range with units selects the samples at times from the start to the end of the range, both included. No sample outside those times is selected. For example, `x[0.12:0.26ms]` holds the samples at 0.15, 0.2 and 0.25 ms, since the samples of `x` are 0.05 ms apart. If there is no sample in the range, the result is an empty signal. The result is a signal whose time 0 is its first sample. A time range can also be assigned to (`x[250:500ms] .= 0`), and used in a view (`@view x[250:500ms]`).
+
+A number without units takes the units of the other end of the range, so `x[250:500ms]` is the segment from 250 to 500 milliseconds. A time range may also be given as a tuple, `x[(250ms, 500ms)]`, in which case both ends must have units, since a tuple of plain numbers would look like indices.
+
+Calling the signal with a time gives its value at exactly that time, as described in [Values between samples](@ref). At a sample time this is the sample itself. A vector of times, or a range of times with a step, gives the value at each time. Broadcasting, as in `x.(times)`, gives the same values.
+
+Two forms are deliberately left out:
+
+- A single time is not an index, so `x[2ms]` throws an error. There may be no sample at that time, and returning a nearby one would give the value at a different time without saying so. Use `x(2ms)` for the value at that time, or `x[toframe(2ms, x)]` for the nearest sample.
+- A time range without a step cannot be evaluated, so `x(1:2ms)` throws an error, since the range does not say at which times values are wanted. Give the step, as in `x(1ms:0.1ms:2ms)`.
 
 ### Padding signals
 

@@ -153,7 +153,13 @@ _nokeywords(kwargs) = isempty(kwargs) || throw(ArgumentError("spectra are padded
 
 ### indexing
 
+const FrequencyIndex = Union{Units.Unitful.Frequency,AbstractArray{<:Units.Unitful.Frequency}}
+
 _toindex(X, i) = i
+_toindex(X, f::FrequencyIndex) = _nofrequencyindex()
+
+_nofrequencyindex() = throw(ArgumentError("a frequency is not an index; use X(f) for the value at frequency f, " *
+  "X[tobin(f, X)] for the nearest bin, or X[f1:f2] for the bins in a frequency band"))
 
 function _toindex(X, t::Tuple{Units.Unitful.Frequency,Units.Unitful.Frequency})
   r = tobin(t, X)
@@ -199,6 +205,8 @@ Base.view(X::SampledSpectrum, i::Union{Real,Base.AbstractCartesianIndex,Abstract
 
 Base.setindex!(X::SampledSpectrum, v, t::Tuple{Units.Unitful.Frequency,Units.Unitful.Frequency}, j...) =
   setindex!(X, v, tobin(t, X), j...)
+
+Base.setindex!(X::SampledSpectrum, v, f::FrequencyIndex, j...) = _nofrequencyindex()
 
 ### concatenation
 
@@ -270,8 +278,14 @@ AbstractFFTs.fftfreq(n::Integer, x::SampledSignal) = fftfreq(n, framerate(x))
 
 Converts frequency `f` to the index of the nearest bin in spectrum `X`, or in an
 unshifted `n`-point FFT at sampling rate `fs`. Frequencies without units are in Hz.
-Like [`toframe`](@ref), `f` may be a vector, a range or a tuple giving a frequency
-band. Indices are not wrapped or bounds checked, so negative frequencies in an
+Each frequency in a vector or in a range with a step also gives its nearest bin.
+
+As in [`toframe`](@ref), a frequency band (`f1:f2` with units, or a tuple
+`(f1, f2)`) gives the range of bins at frequencies from `f1` to `f2`, both
+included. No bin outside the band is included, so the range is empty if there
+is no bin in the band. This is the range used to slice a spectrum as `X[f1:f2]`.
+
+Indices are not wrapped or bounds checked, so negative frequencies in an
 unshifted spectrum map to indices that are only valid in a padded spectrum.
 
 # Examples:
@@ -282,12 +296,15 @@ julia> tobin(1kHz, X)
 
 julia> tobin((1kHz, 2kHz), X)
 126:251
+
+julia> tobin((1001Hz, 1999Hz), X)
+127:250
 ```
 """
 tobin(f, X::SampledSpectrum) = round.(Int, inHz.(f) .* (_spectruminfo(X).n / framerate(X))) .- _spectruminfo(X).k0 .+ 1
-tobin(f::Tuple{Any,Any}, X::SampledSpectrum) = UnitRange(tobin(f[1], X), tobin(f[2], X))
+tobin(f::Tuple{Any,Any}, X::SampledSpectrum) = tobin(f, framerate(X), _spectruminfo(X).n) .- _spectruminfo(X).k0
 tobin(f, fs, n) = round.(Int, inHz.(f) .* (n / inHz(fs))) .+ 1
-tobin(f::Tuple{Any,Any}, fs, n) = UnitRange(tobin(f[1], fs, n), tobin(f[2], fs, n))
+tobin(f::Tuple{Any,Any}, fs, n) = _integersin(inHz(f[1]) * (n / inHz(fs)), inHz(f[2]) * (n / inHz(fs))) .+ 1
 
 """
     freq(i, X::SampledSpectrum)
