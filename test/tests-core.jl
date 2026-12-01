@@ -285,6 +285,7 @@ function test_signals()
   @test_throws "a time is not an index" @view x[2ms]
   @test_throws "a time is not an index" @view x[[1ms, 2ms]]
   @test_throws "a time is not an index" @view x2[0ms:1ms:2ms, 1]
+  @test_throws "a time is not an index" @view x2[[1ms, 2ms], CartesianIndex(1)]
   @test_throws ArgumentError x[2ms]
 
   x = signal(randn(rng, 8000), 1000)
