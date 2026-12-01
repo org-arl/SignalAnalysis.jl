@@ -288,6 +288,121 @@ function test_signals()
   @test_throws "a time is not an index" @view x2[[1ms, 2ms], CartesianIndex(1)]
   @test_throws ArgumentError x[2ms]
 
+  issignal(y) = y isa SignalAnalysis.SampledSignal
+  x = signal(collect(1.0:100.0), 1kHz)
+  x2 = signal(reshape(collect(1.0:200.0), 100, 2), 1kHz)
+  @test issignal(x[:]) && framerate(x[:]) == 1000.0
+  @test issignal(x[1:10]) && framerate(x[1:10]) == 1000.0
+  @test issignal(x[1:0]) && framerate(x[1:0]) == 1000.0 && isempty(x[1:0])
+  @test issignal(x[1:4:end]) && framerate(x[1:4:end]) == 250.0
+  @test x[1:4:end] == 1.0:4.0:97.0
+  @test issignal(x[5:4:5]) && framerate(x[5:4:5]) == 250.0 && x[5:4:5] == [5.0]
+  @test issignal(x[end:-1:1]) && framerate(x[end:-1:1]) == 1000.0
+  @test x[end:-1:1] == reverse(x)
+  @test issignal(x[end:-4:1]) && framerate(x[end:-4:1]) == 250.0
+  @test x[end:-4:1] == 100.0:-4.0:4.0
+  @test_throws "step of zero" x[StepRangeLen(1, 0, 3)]
+  @test x[5] === 5.0
+  @test x[[1, 5, 9]] isa Vector{Float64} && x[[1, 5, 9]] == [1.0, 5.0, 9.0]
+  @test x[collect(1:4:100)] isa Vector{Float64} && x[collect(1:4:100)] == x[1:4:end]
+  @test x[x .> 98] isa Vector{Float64} && x[x .> 98] == [99.0, 100.0]
+  @test x[findall(x .> 98)] isa Vector{Float64}
+  @test x[[CartesianIndex(1), CartesianIndex(3)]] isa Vector{Float64}
+  @test x[[1 2; 3 4]] isa Matrix{Float64}
+  @test issignal(x[1:4:end, 1]) && framerate(x[1:4:end, 1]) == 250.0
+  @test issignal(x2[1:4:end, :]) && framerate(x2[1:4:end, :]) == 250.0 && size(x2[1:4:end, :]) == (25, 2)
+  @test issignal(x2[1:4:end, 2]) && framerate(x2[1:4:end, 2]) == 250.0
+  @test issignal(x2[:, 1]) && framerate(x2[:, 1]) == 1000.0
+  @test issignal(x2[:, [2, 1]]) && framerate(x2[:, [2, 1]]) == 1000.0
+  @test issignal(x2[:, [true, false]]) && size(x2[:, [true, false]]) == (100, 1)
+  @test issignal(x2[5:5, :]) && size(x2[5:5, :]) == (1, 2)
+  @test x2[5, :] isa Vector{Float64} && x2[5, :] == [5.0, 105.0]
+  @test x2[5, 2] === 105.0
+  @test x2[CartesianIndex(5, 2)] === 105.0
+  @test x2[[5, 6], :] isa Matrix{Float64}
+  @test issignal(x2[:]) && framerate(x2[:]) == 1000.0 && length(x2[:]) == 200
+  @test issignal(x2[1:4:end]) && framerate(x2[1:4:end]) == 250.0
+  @test x2[[1, 101]] isa Vector{Float64}
+  v = @view x[1:4:end]
+  @test issignal(v) && framerate(v) == 250.0 && v == x[1:4:end]
+  @test issignal(@view x[:]) && issignal(@view x[1:10]) && issignal(@view x2[:, 1])
+  @test issignal(@view x2[1:4:end, :]) && framerate(@view x2[1:4:end, :]) == 250.0
+  @test !issignal(@view x[[1, 5, 9]]) && (@view x[[1, 5, 9]]) == [1.0, 5.0, 9.0]
+  @test !issignal(@view x[x .> 98])
+  @test !issignal(@view x2[5, :]) && (@view x2[5, :]) == [5.0, 105.0]
+  @test !issignal(@view x[5]) && (@view x[5])[] == 5.0
+  @test (@view x2[CartesianIndex(5, 2)])[] == 105.0
+  @test view(signal([7.0], 1kHz))[] == 7.0
+  @test_throws "step of zero" view(x, StepRangeLen(1, 0, 3))
+  @test !issignal(selectdim(x2, 1, 5)) && issignal(selectdim(x2, 2, 1))
+  @test !issignal(first(eachrow(x2))) && issignal(first(eachcol(x2)))
+  @test issignal(first(x, 3)) && issignal(last(x, 3))
+  p = padded(x)
+  @test issignal(p[-9:2:9]) && framerate(p[-9:2:9]) == 500.0 && p[-9:2:9] == [0, 0, 0, 0, 0, 1, 3, 5, 7, 9]
+  @test p[[0, 1, 5]] isa Vector{Float64} && p[[0, 1, 5]] == [0.0, 1.0, 5.0]
+  @test framerate(x[1:4:end] .+ x[2:4:end]) == 250.0
+  @test_throws ArgumentError x[1:2:50] .+ x[1:25]
+
+  r = 0ms:0.5ms:5ms
+  y = x(r)
+  @test issignal(y) && framerate(y) ≈ 2000.0 && length(y) == 11
+  @test y == x(collect(r)) == x.(r)
+  @test x(collect(r)) isa Vector{Float64} && x.(r) isa Vector{Float64}
+  @test y[1:2:end] ≈ x[1:6]
+  @test x(0:0.0005:0.005) == y && framerate(x(0:0.0005:0.005)) ≈ 2000.0
+  @test x(0:0.001:0.01) ≈ x[1:11] && framerate(x(0:0.001:0.01)) ≈ 1000.0
+  y = x(5ms:-0.5ms:0ms)
+  @test issignal(y) && framerate(y) ≈ 2000.0 && y == reverse(x(r))
+  @test issignal(x(range(0, 0.005; length=11))) && framerate(x(range(0, 0.005; length=11))) ≈ 2000.0
+  @test issignal(x(r[1:1])) && framerate(x(r[1:1])) ≈ 2000.0 && length(x(r[1:1])) == 1
+  @test issignal(x(r[1:0])) && isempty(x(r[1:0]))
+  @test x(r; threads=true) == x(r; threads=false) && issignal(x(r; threads=true))
+  y = x2(r)
+  @test issignal(y) && framerate(y) ≈ 2000.0 && size(y) == (11, 2) && y == x2(collect(r))
+  y = x2(r, 2)
+  @test issignal(y) && framerate(y) ≈ 2000.0 && y == x2(collect(r), 2)
+  @test x2(collect(r)) isa Matrix{Float64} && x2(collect(r), 2) isa Vector{Float64}
+  @test_throws BoundsError x2(r, 3)
+  @test 1 / 1e-5 != 100000
+  @test framerate(x(0:1e-5:1e-4)) == 100000.0
+  @test framerate(x(0ms:0.5ms:5ms)) == 2000.0
+  @test framerate(x(0:0.003:0.03)) == 1 / 0.003
+  @test x(0:0.001:0.099) .+ x == 2x
+  @test_throws "step of zero" x(range(1ms, 1ms; length=5))
+  @test_throws "step of zero" x(range(0.001; step=0.0, length=3))
+  @test_throws "step of zero" x2(range(0.001; step=0.0, length=3), 1)
+
+  y = signal(collect(1.0:50.0), 1kHz)
+  z = signal(collect(1.0:100.0), 2kHz)
+  v = collect(1.0:100.0)
+  @test issignal(vcat(x, y)) && framerate(vcat(x, y)) == 1000.0 && vcat(x, y) == vcat(samples(x), samples(y))
+  @test issignal(vcat(x)) && issignal(vcat(x, y, x))
+  @test issignal(vcat(x, v)) && framerate(vcat(x, v)) == 1000.0
+  @test issignal(vcat(x, 1.0)) && length(vcat(x, 1.0)) == 101
+  @test vcat(v, x) isa Vector{Float64}
+  @test issignal([x; y]) && issignal([x x]) && size([x x]) == (100, 2)
+  @test issignal(hcat(x, x)) && framerate(hcat(x, x)) == 1000.0 && issignal(hcat(x, v)) && issignal(hcat(x2, x))
+  @test issignal(vcat(x2, x2)) && size(vcat(x2, x2)) == (200, 2)
+  @test issignal([x x; x x]) && size([x x; x x]) == (200, 2) && framerate([x x; x x]) == 1000.0
+  @test issignal(cat(x, y; dims=1)) && length(cat(x, y; dims=1)) == 150
+  @test issignal(cat(x, x; dims=2)) && size(cat(x, x; dims=2)) == (100, 2)
+  @test issignal(cat(x, v; dims=2))
+  @test issignal(reduce(vcat, [x, y])) && reduce(vcat, [x, y]) == vcat(x, y)
+  @test issignal(reduce(hcat, [x, x])) && size(reduce(hcat, [x, x])) == (100, 2)
+  @test issignal(stack([x, x])) && size(stack([x, x])) == (100, 2)
+  @test_throws "different sampling rates" vcat(x, z)
+  @test_throws "different sampling rates" vcat(x, y, z)
+  @test_throws "different sampling rates" hcat(x, z)
+  @test_throws "different sampling rates" [x; z]
+  @test_throws "different sampling rates" [x z]
+  @test_throws "different sampling rates" [x z; z x]
+  @test_throws "different sampling rates" cat(x, z; dims=1)
+  @test_throws "different sampling rates" cat(x, z; dims=2)
+  @test_throws "different sampling rates" reduce(vcat, [x, z])
+  @test_throws "different sampling rates" reduce(hcat, [x, z])
+  @test_throws "different sampling rates" stack([x, z])
+  @test_throws "signal with a spectrum" vcat(x, fft(x))
+
   x = signal(randn(rng, 8000), 1000)
   t = toframe(0:0.1:1, x)
   @test t == 1:100:1001
@@ -1861,6 +1976,11 @@ function test_inference()
   @inferred tfd(x, Spectrogram()); @inferred tfd(x[1:256], Wigner()); @inferred tfd(x[1:256], Wigner(nfft=64, smooth=4, window=hamming))
   @inferred tfd(xc, Wigner(method=:CM1980)); @inferred tfd(x[1:256], Wigner(); onesided=false); @inferred tfd(x[1:256], Wigner(); threads=true)
   @inferred x([0.1, 0.2]); @inferred x2([0.1, 0.2]); @inferred x2([0.1, 0.2], 2); @inferred x([0.1, 0.2]; threads=true)
+  @inferred x(0:0.001:0.01); @inferred x2(0:0.001:0.01); @inferred x2(0:0.001:0.01, 2); @inferred x(0ms:1ms:10ms)
+  @inferred x[1:10]; @inferred x[1:4:4096]; @inferred x[4096:-1:1]; @inferred x[:]; @inferred x[[1, 5, 9]]; @inferred x[x .> 0]; @inferred x[5]
+  @inferred x2[1:4:4096, :]; @inferred x2[:, 1]; @inferred x2[5, :]; @inferred x2[5, 2]; @inferred x2[:]; @inferred x[1ms:2ms]
+  @inferred view(x, 1:4:100); @inferred view(x, [1, 5, 9]); @inferred view(x2, 5, :); @inferred view(x2, :, 1)
+  @inferred vcat(x, x); @inferred hcat(x, x); @inferred vcat(x, randn(3)); @inferred reduce(vcat, [x, x]); @inferred reduce(hcat, [x, x])
   @inferred fft(x)([100.0, 200.0]); @inferred fft(x2)([100.0, 200.0]); @inferred fft(x2)([100.0, 200.0], 2; threads=true)
   @inferred pll(x2, 1000.0; threads=true); @inferred mfilter(r, x2; threads=true); @inferred mfilter(r, x; threads=false); @inferred mfilter(r, x; threads=true); @inferred findsignal(r, x, 2; threads=true)
   @inferred upconvert(hcat(xc, xc), 8, 2000.0; threads=true); @inferred downconvert(x2, 4, 1000.0; threads=true)

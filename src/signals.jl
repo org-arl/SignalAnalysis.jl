@@ -80,7 +80,10 @@ For a single-channel signal, `s(t)` returns a single value. For a multichannel
 signal, it returns a vector with one value per channel, and `s(t, ch)` returns
 the value of channel `ch`. If `t` is a vector of times, the result is a vector
 (for a single-channel signal, or when `ch` is given), or a matrix with one row
-per time and one column per channel. By default, a vector of times is
+per time and one column per channel. If `t` is a range of times with a step
+(e.g. `0:0.1ms:10ms`), the times are evenly spaced, so the result is a signal,
+with a sampling rate of one over the size of the step. A negative step gives
+the values in reverse time order. By default, a vector of times is
 evaluated on several threads when it is long enough to benefit. Set
 `threads=false` to stay on the calling thread, or `threads=true` to use threads
 whatever the number of times.
@@ -98,6 +101,14 @@ julia> x(0.1)
 
 julia> x(150ms)
 2.672655563713871
+
+julia> x(0:0.05:0.2)
+SampledSignal @ 20.0 Hz, 5-element Vector{Float64}:
+ 1.0
+ 1.4403636640005664
+ 2.0
+ 2.672655563713871
+ 3.0
 
 julia> y = signal([1.0 4.0; 2.0 5.0; 3.0 6.0], 10.0);
 
@@ -126,6 +137,18 @@ function (s::SampledSignal)(t::AbstractVector, ch::Integer; threads=nothing)
   data = getfield(s, :data)
   Base.checkindex(Bool, axes(data, 2), ch) || throw(BoundsError(s, (t, ch)))
   _sincinterp(data, s, t, ch, threads)
+end
+
+function (s::SampledSignal)(t::AbstractRange; threads=nothing)
+  fs = _rangerate(t)
+  signal(_sincinterp(getfield(s, :data), s, t, threads), fs)
+end
+
+function (s::SampledSignal)(t::AbstractRange, ch::Integer; threads=nothing)
+  fs = _rangerate(t)
+  data = getfield(s, :data)
+  Base.checkindex(Bool, axes(data, 2), ch) || throw(BoundsError(s, (t, ch)))
+  signal(_sincinterp(data, s, t, ch, threads), fs)
 end
 
 """
@@ -523,6 +546,75 @@ Base.view(s::SampledSignal, t::AbstractArray{<:Units.Unitful.Time}, ndx::Union{R
 
 _notimeindex() = throw(ArgumentError("a time is not an index; use s(t) for the value at time t, " *
   "s[toframe(t, s)] for the nearest sample, or s[t1:t2] for the samples in a time range"))
+
+Base.@propagate_inbounds Base.getindex(s::SampledSignal, i::Int...) = getindex(getfield(s, :data), i...)
+Base.@propagate_inbounds Base.getindex(s::SampledSignal, i...) = _signalindex(getindex, s, i...)
+Base.@propagate_inbounds Base.view(s::SampledSignal, i...) = _signalindex(view, s, i...)
+Base.@propagate_inbounds Base.view(s::SampledSignal, i::Union{Real,AbstractArray}...) = _signalindex(view, s, i...)
+Base.@propagate_inbounds Base.view(s::SampledSignal, i::Union{Real,Base.AbstractCartesianIndex,AbstractArray}...) = _signalindex(view, s, i...)
+
+Base.@propagate_inbounds _signalindex(f, s) = f(getfield(s, :data))
+
+Base.@propagate_inbounds function _signalindex(f, s, i, ndx...)
+  fs = _indexedrate(framerate(s), i)
+  y = f(getfield(s, :data), i, ndx...)
+  fs === nothing ? y : signal(y, fs)
+end
+
+# sampling rate of the samples that an index selects along time, or nothing if its type
+#  does not guarantee that they are evenly spaced
+_indexedrate(fs, i) = nothing
+_indexedrate(fs, ::Colon) = fs
+_indexedrate(fs, ::AbstractUnitRange{<:Integer}) = fs
+
+function _indexedrate(fs, i::AbstractRange{<:Integer})
+  iszero(step(i)) && throw(ArgumentError("samples selected with a step of zero have no sampling rate; index samples(s) instead"))
+  fs / abs(step(i))
+end
+
+# sampling rate of times in a range; a rate within 4 eps of a whole number is taken to be that
+#  number, since a step such as 1e-5 is not exact, and rates are compared for equality
+function _rangerate(t)
+  Δt = abs(Float64(inseconds(step(t))))
+  iszero(Δt) && throw(ArgumentError("times with a step of zero have no sampling rate; use a vector of times instead"))
+  fs = 1 / Δt
+  abs(fs - round(fs)) ≤ 4eps(fs) ? round(fs) : fs
+end
+
+### concatenation
+
+const NumericSignal = Union{MetaArray{<:Any,SamplingInfo,<:Number,1},MetaArray{<:Any,SamplingInfo,<:Number,2}}
+
+Base.vcat(x::NumericSignal, xs::AbstractVecOrMat{<:Number}...) =
+  MetaArray(_mergedinfo(getfield(x, :meta), xs...), vcat(samples(x), map(samples, xs)...))
+Base.hcat(x::NumericSignal, xs::AbstractVecOrMat{<:Number}...) =
+  MetaArray(_mergedinfo(getfield(x, :meta), xs...), hcat(samples(x), map(samples, xs)...))
+Base.hvcat(rows::Tuple{Vararg{Int}}, x::NumericSignal, xs::AbstractVecOrMat{<:Number}...) =
+  MetaArray(_mergedinfo(getfield(x, :meta), xs...), hvcat(rows, samples(x), map(samples, xs)...))
+Base.cat(x::SampledSignal, xs...; dims) =
+  MetaArray(_mergedinfo(getfield(x, :meta), xs...), cat(samples(x), map(samples, xs)...; dims))
+
+function Base.reduce(::typeof(vcat), xs::AbstractVector{<:NumericSignal})
+  _mergedinfo(xs)
+  invoke(reduce, Tuple{typeof(vcat),AbstractVector{<:AbstractVecOrMat}}, vcat, xs)
+end
+
+function Base.reduce(::typeof(hcat), xs::AbstractVector{<:NumericSignal})
+  _mergedinfo(xs)
+  invoke(reduce, Tuple{typeof(hcat),AbstractVector{<:AbstractVecOrMat}}, hcat, xs)
+end
+
+function Base.stack(xs::AbstractVector{<:SampledSignal}; dims=:)
+  _mergedinfo(xs)
+  invoke(stack, Tuple{Any}, xs; dims)
+end
+
+# sampling information of a signal joined with other arrays, which must have the same
+#  sampling rate if they are signals
+_mergedinfo(m::SamplingInfo) = m
+_mergedinfo(m::SamplingInfo, x, xs...) = _mergedinfo(m, xs...)
+_mergedinfo(m::SamplingInfo, x::MetaArray, xs...) = _mergedinfo(MetaArrays.metamerge(m, getfield(x, :meta)), xs...)
+_mergedinfo(xs::AbstractVector) = foreach(x -> MetaArrays.metamerge(getfield(first(xs), :meta), getfield(x, :meta)), xs)
 
 function Base.vec(s::SampledSignal)
   if ndims(s) < 3 && isone(size(s, 2))
