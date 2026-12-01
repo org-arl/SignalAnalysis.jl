@@ -86,8 +86,8 @@ evaluated on several threads when it is long enough to benefit. Set
 whatever the number of times.
 
 Time ranges such as `1ms:2ms` are for slicing signals (`s[1ms:2ms]`), and are
-not accepted here. Slicing rounds the start time to the nearest sample, so
-`s[1ms:2ms](0)` may differ slightly from `s(1ms)`.
+not accepted here. A slice starts at the first sample at or after its start
+time, so `s[1ms:2ms](0)` may differ slightly from `s(1ms)`.
 
 # Examples:
 ```julia-repl
@@ -411,7 +411,13 @@ end
     toframe(t, s::SampledSignal)
     toframe(t, fs)
 
-Converts time to signal frame number.
+Converts time to signal frame number. A time `t` gives the nearest frame, and so
+does each time in a vector or in a range with a step.
+
+A time range without a step (`t1:t2` with units, or a tuple `(t1, t2)`) gives the
+range of frames at times from `t1` to `t2`, both included. No frame outside
+those times is included, so the range is empty if there is no frame between
+them. This is the range used to slice a signal as `s[t1:t2]`.
 
 # Examples:
 ```julia-repl
@@ -436,6 +442,9 @@ julia> toframe((0.2, 0.201), x)
 julia> toframe((0.2, 0.201), 8000)
 1601:1609
 
+julia> toframe((0.2001, 0.2009), x)
+1602:1608
+
 julia> toframe(0.2:0.01:0.3, x)
 11-element Array{Int64,1}:
   1601
@@ -446,8 +455,18 @@ julia> toframe(0.2:0.01:0.3, x)
 """
 toframe(t, s::SampledSignal) = 1 .+ round.(Int, inseconds.(t) .* framerate(s))
 toframe(t, fs) = 1 .+ round.(Int, inseconds.(t) .* inHz(fs))
-toframe(t::Tuple{Any,Any}, s::SampledSignal) = UnitRange((1 .+ round.(Int, inseconds.(t) .* framerate(s)))...)
-toframe(t::Tuple{Any,Any}, fs) = UnitRange((1 .+ round.(Int, inseconds.(t) .* inHz(fs)))...)
+toframe(t::Tuple{Any,Any}, s::SampledSignal) = toframe(t, framerate(s))
+toframe(t::Tuple{Any,Any}, fs) = _integersin(inseconds(t[1]) * inHz(fs), inseconds(t[2]) * inHz(fs)) .+ 1
+
+# integers from a to b; an end within 4 eps of an integer is taken to be that integer,
+#  since computing a sample position from a time and a sampling rate can be off by that much
+function _integersin(a, b)
+  a, b = float(a), float(b)
+  ra, rb = round(a), round(b)
+  i = abs(a - ra) ≤ 4eps(a) ? Int(ra) : ceil(Int, a)
+  j = abs(b - rb) ≤ 4eps(b) ? Int(rb) : floor(Int, b)
+  i:j
+end
 
 # These methods are deliberate type piracy on `Base.Colon` with Unitful types, to
 #  support the `x[1:10ms]` notation. Unitful throws a `DimensionError` for every
@@ -461,6 +480,11 @@ toframe(t::Tuple{Any,Any}, fs) = UnitRange((1 .+ round.(Int, inseconds.(t) .* in
 Generates a time range index for a signal, or a frequency range index for a
 spectrum. If `start` has no units, it takes the units of `stop`, so `200:300ms`
 is 200 ms to 300 ms, and `1:2kHz` is 1 kHz to 2 kHz.
+
+Indexing a signal with a time range gives the samples at times from `start` to
+`stop`, both included, and no sample outside those times. The result is empty
+if there is no sample between them. A spectrum is indexed with a frequency
+range in the same way.
 
 # Examples:
 ```julia-repl
@@ -485,8 +509,20 @@ SampledSignal @ 8000.0 Hz, 9-element Array{Float64,1}:
 
 const TimeRange = Tuple{Units.Unitful.Time,Units.Unitful.Time}
 
-Base.getindex(s::SampledSignal, t::TimeRange, ndx...) = Base.getindex(s, toframe(t[1], s):toframe(t[2], s), ndx...)
-Base.setindex!(s::SampledSignal, v, t::TimeRange, ndx...) = Base.setindex!(s, v, toframe(t[1], s):toframe(t[2], s), ndx...)
+const TimeIndex = Union{Units.Unitful.Time,AbstractArray{<:Units.Unitful.Time}}
+
+Base.getindex(s::SampledSignal, t::TimeRange, ndx...) = Base.getindex(s, toframe(t, s), ndx...)
+Base.setindex!(s::SampledSignal, v, t::TimeRange, ndx...) = Base.setindex!(s, v, toframe(t, s), ndx...)
+Base.view(s::SampledSignal, t::TimeRange, ndx...) = Base.view(s, toframe(t, s), ndx...)
+
+Base.getindex(s::SampledSignal, t::TimeIndex, ndx...) = _notimeindex()
+Base.setindex!(s::SampledSignal, v, t::TimeIndex, ndx...) = _notimeindex()
+Base.view(s::SampledSignal, t::TimeIndex, ndx...) = _notimeindex()
+Base.view(s::SampledSignal, t::AbstractArray{<:Units.Unitful.Time}, ndx::Union{Real,AbstractArray}...) = _notimeindex()
+Base.view(s::SampledSignal, t::AbstractArray{<:Units.Unitful.Time}, ndx::Union{Real,Base.AbstractCartesianIndex,AbstractArray}...) = _notimeindex()
+
+_notimeindex() = throw(ArgumentError("a time is not an index; use s(t) for the value at time t, " *
+  "s[toframe(t, s)] for the nearest sample, or s[t1:t2] for the samples in a time range"))
 
 function Base.vec(s::SampledSignal)
   if ndims(s) < 3 && isone(size(s, 2))

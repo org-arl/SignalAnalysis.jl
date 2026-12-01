@@ -28,11 +28,13 @@ Reductions with `dims` (e.g. `sum(abs2, X; dims=1)` or `mean(X; dims=2)`) return
 domain(X)                # 0.0:1.0:7999.0 Hz
 fftfreq(X)               # 0, 1, …, 3999, -4000, …, -1 Hz
 ```
-`freq` converts a bin index to its frequency, and `tobin` converts a frequency to the index of the nearest bin, like `time` and `toframe` do for signals:
+`freq` converts a bin index to its frequency, and `tobin` converts a frequency to the index of the nearest bin, like `time` and `toframe` do for signals. A frequency band gives the range of bins in the band:
 ```julia
 freq(1001, X)            # 1000.0 Hz
 tobin(1kHz, X)           # 1001
+tobin(1000.4Hz, X)       # 1001, the nearest bin
 tobin((1kHz, 2kHz), X)   # 1001:2001
+tobin((1000.4Hz, 2kHz), X)   # 1002:2001, the bins from 1000.4 Hz to 2 kHz
 tobin(1kHz, 8kHz, 8000)  # 1001, for an 8000-point FFT at 8 kHz
 ```
 
@@ -55,6 +57,10 @@ B = X[1:2kHz]            # the same, since a number without units takes the unit
 domain(B)                # 1000.0:1.0:2000.0 Hz
 X[1kHz:2kHz] = zeros(1001)   # zero the band from 1 kHz to 2 kHz
 ```
+A frequency band selects the bins at frequencies from the start to the end of the band, both included, and no bin outside the band. If there is no bin in the band, the result is an empty spectrum. A band can also be used in a view (`@view X[1kHz:2kHz]`).
+
+As for signals, a single frequency is not an index, so `X[1kHz]` throws an error. Use `X(1kHz)` for the value at that frequency, or `X[tobin(1kHz, X)]` for the nearest bin.
+
 In an unshifted two-sided spectrum, negative frequencies are stored in the upper half of the spectrum, so a band that includes negative frequencies is not a contiguous block of bins, and cannot be selected. Shift the spectrum first, or use a padded spectrum (see below):
 ```julia
 fftshift(X)[-1kHz:1kHz]  # bins from -1 kHz to 1 kHz

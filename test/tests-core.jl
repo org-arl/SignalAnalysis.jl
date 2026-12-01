@@ -244,6 +244,49 @@ function test_signals()
   x[(0.2𝓈, 0.201𝓈)] = zeros(9)
   @test all(iszero, x[1601:1609])
 
+  x = signal(collect(1.0:100.0), 1kHz)
+  @test x[1:3ms] == [2.0, 3.0, 4.0]
+  @test x[1.4:3.6ms] == [3.0, 4.0]
+  @test x[1.4ms:3ms] == [3.0, 4.0]
+  @test x[1ms:3.6ms] == [2.0, 3.0, 4.0]
+  @test framerate(x[1.4:3.6ms]) == 1000.0
+  @test isempty(x[1.1:1.2ms])
+  @test x[1.1:1.2ms] isa SignalAnalysis.SampledSignal
+  @test framerate(x[1.1:1.2ms]) == 1000.0
+  @test toframe((1.4ms, 3.6ms), x) == 3:4
+  @test toframe(1.4:3.6ms, x) == 3:4
+  @test toframe((0.0014, 0.0036), 1kHz) == 3:4
+  @test isempty(toframe((1.1ms, 1.2ms), x))
+  @test toframe(1.4ms, x) == 2
+  @test toframe([1.4ms, 3.6ms], x) == [2, 5]
+  @test 0.07 * 100 > 7
+  @test toframe((0.07, 0.09), 100) == 8:10
+  @test toframe((70ms, 90ms), 100) == 8:10
+  @test toframe((3600.0, 3600.000002), 1e6) == 3600000001:3600000003
+  @test toframe((0.07 + 1e-9, 0.09 - 1e-9), 100) == 9:9
+  @test @inferred(toframe((1.4ms, 3.6ms), x)) isa UnitRange{Int}
+  @test @inferred(x[1.4:3.6ms]) isa SignalAnalysis.SampledSignal
+  v = @view x[1.4:3.6ms]
+  @test v == [3.0, 4.0]
+  @test framerate(v) == 1000.0
+  v[1] = -1.0
+  @test x[3] == -1.0
+  x[1.4:3.6ms] = [30.0, 40.0]
+  @test x[2:5] == [2.0, 30.0, 40.0, 5.0]
+  x2 = signal(reshape(collect(1.0:200.0), 100, 2), 1kHz)
+  @test x2[1.4:3.6ms, :] == [3.0 103.0; 4.0 104.0]
+  @test x2[1.4:3.6ms, 2] == [103.0, 104.0]
+  @test (@view x2[1.4:3.6ms, 2]) == [103.0, 104.0]
+  @test_throws "a time is not an index" x[2ms]
+  @test_throws "a time is not an index" x[[1ms, 2ms]]
+  @test_throws "a time is not an index" x[0ms:1ms:3ms]
+  @test_throws "a time is not an index" x2[2ms, 1]
+  @test_throws "a time is not an index" x[2ms] = 1.0
+  @test_throws "a time is not an index" @view x[2ms]
+  @test_throws "a time is not an index" @view x[[1ms, 2ms]]
+  @test_throws "a time is not an index" @view x2[0ms:1ms:2ms, 1]
+  @test_throws ArgumentError x[2ms]
+
   x = signal(randn(rng, 8000), 1000)
   t = toframe(0:0.1:1, x)
   @test t == 1:100:1001
@@ -382,6 +425,27 @@ function test_signals()
   Y[125Hz:250Hz] = zeros(9)
   @test all(iszero, samples(Y)[9:17])
   @test samples(Y)[18] == samples(X)[18]
+  @test domain(X[120Hz:255Hz]) ≈ 125:15.625:250
+  @test domain(X[126Hz:249Hz]) ≈ 140.625:15.625:234.375
+  @test domain(@view X[126Hz:249Hz]) ≈ 140.625:15.625:234.375
+  @test tobin((126Hz, 249Hz), X) == 10:16
+  @test tobin((126, 249), 1kHz, 64) == 10:16
+  @test tobin(126Hz, X) == 9
+  @test isempty(X[126Hz:140Hz])
+  @test X[126Hz:140Hz] isa SignalAnalysis.SampledSpectrum
+  @test framerate(X[126Hz:140Hz]) == framerate(X)
+  @test isempty(tobin((126Hz, 140Hz), X))
+  @test @inferred(tobin((126Hz, 249Hz), X)) isa UnitRange{Int}
+  Y = copy(X)
+  Y[126Hz:249Hz] = zeros(7)
+  @test all(iszero, samples(Y)[10:16])
+  @test samples(Y)[[9, 17]] == samples(X)[[9, 17]]
+  @test_throws "a frequency is not an index" X[125Hz]
+  @test_throws "a frequency is not an index" X[[125Hz, 250Hz]]
+  @test_throws "a frequency is not an index" X[125Hz:125Hz:250Hz]
+  @test_throws "a frequency is not an index" X[125Hz] = 1.0
+  @test_throws "a frequency is not an index" @view X[125Hz]
+  @test_throws ArgumentError X[125Hz]
 
   S = fftshift(X)
   @test samples(S) ≈ fftshift(samples(X))
